@@ -67,6 +67,7 @@ test("server-renders both project detail routes", async () => {
 test("ships portfolio metadata and removes the temporary preview", async () => {
   const [
     page,
+    portfolioClient,
     cijingPage,
     airflowPage,
     homeClient,
@@ -78,6 +79,7 @@ test("ships portfolio metadata and removes the temporary preview", async () => {
     hosting,
   ] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/portfolio-client.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/cijing/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/airflow/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/home-client.tsx", import.meta.url), "utf8"),
@@ -90,7 +92,11 @@ test("ships portfolio metadata and removes the temporary preview", async () => {
   ]);
 
   assert.match(page, /force-static/);
-  assert.match(page, /Selected works/);
+  assert.match(page, /PortfolioClient/);
+  assert.match(portfolioClient, /Selected works/);
+  assert.match(portfolioClient, /Choose a project/);
+  assert.match(portfolioClient, /jack-mao-portfolio-locale/);
+  assert.match(portfolioClient, /aria-pressed/);
   assert.match(cijingPage, /HomeClient/);
   assert.match(airflowPage, /FlowLab 2D/);
   assert.match(homeClient, /YUJIE READER/);

@@ -107,6 +107,72 @@
 
 .nav a:hover { color: white; }
 
+.localeSwitch {
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(12px);
+}
+
+.localeSwitch button {
+  display: grid;
+  width: 44px;
+  height: 40px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.58);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition:
+    color 180ms ease,
+    background 240ms cubic-bezier(.22, 1, .36, 1),
+    box-shadow 240ms ease,
+    transform 180ms ease;
+}
+
+.localeSwitch button:hover {
+  color: white;
+  transform: translateY(-1px);
+}
+
+.localeSwitch .localeActive {
+  background: var(--gold);
+  box-shadow: 0 5px 16px rgba(240, 173, 69, 0.28);
+  color: var(--night);
+}
+
+.localeSwitch .localeActive:hover { color: var(--night); }
+
+.localeSwitch button:focus-visible {
+  outline: 3px solid var(--cyan);
+  outline-offset: 3px;
+}
+
+.localeContent {
+  animation: localeReveal 420ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+@keyframes localeReveal {
+  from {
+    opacity: 0.55;
+    transform: translateY(7px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .hero {
   position: relative;
   display: grid;
@@ -741,6 +807,8 @@
 
   .nav a:not(:last-child) { display: none; }
 
+  .nav { gap: 8px; }
+
   .signatureMark {
     width: 38px;
     height: 38px;
@@ -830,5 +898,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .projectCard,
-  .cardActions a { transition: none; }
+  .cardActions a,
+  .localeSwitch button { transition: none; }
+
+  .localeContent { animation: none; }
 }
