@@ -62,6 +62,9 @@ test("server-renders both project detail routes", async () => {
   assert.match(airflowHtml, /实时二维流体实验台/);
   assert.match(airflowHtml, /FlowLab-2D-Setup-x64\.exe/);
   assert.match(airflowHtml, /教学和概念比较/);
+  assert.match(airflowHtml, /aria-label="切换到中文"/);
+  assert.match(airflowHtml, /aria-label="Switch to English"/);
+  assert.match(airflowHtml, /aria-pressed="true"/);
 });
 
 test("ships portfolio metadata and removes the temporary preview", async () => {

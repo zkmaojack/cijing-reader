@@ -26,6 +26,8 @@ test("exports a GitHub Pages-ready portfolio and project routes", async () => {
 
   assert.match(airflow, /<title>FlowLab 2D/);
   assert.match(airflow, /FlowLab-2D-Setup-x64\.exe/);
+  assert.match(airflow, /aria-label="切换到中文"/);
+  assert.match(airflow, /aria-label="Switch to English"/);
   assert.ok(airflow.includes(`${basePath}/flowlab-preview.png`));
 
   for (const html of [home, cijing, airflow]) {

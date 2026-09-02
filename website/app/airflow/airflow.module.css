@@ -18,7 +18,7 @@
   overflow: clip;
 }
 
-.flowPage :where(a, summary):focus-visible {
+.flowPage :where(a, button, summary):focus-visible {
   outline: 3px solid var(--fl-orange);
   outline-offset: 4px;
 }
@@ -162,6 +162,45 @@
   border-color: rgba(66, 217, 208, 0.45);
   background: rgba(66, 217, 208, 0.09);
   transform: translateY(-2px);
+}
+
+.flowHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.flowLocaleSwitch {
+  display: flex;
+  flex-shrink: 0;
+  padding: 3px;
+  border: 1px solid rgba(66, 217, 208, 0.26);
+  border-radius: 999px;
+  background: rgba(66, 217, 208, 0.06);
+}
+
+.flowLocaleSwitch button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: color 180ms ease, background 220ms ease, box-shadow 220ms ease;
+}
+
+.flowLocaleSwitch button:hover { color: white; }
+
+.flowLocaleSwitch button[aria-pressed="true"] {
+  background: var(--fl-cyan);
+  box-shadow: 0 3px 16px rgba(66, 217, 208, 0.23);
+  color: var(--fl-ink);
 }
 
 .flowHero {
@@ -700,7 +739,9 @@
 
 .flowFeatureCard {
   position: relative;
+  display: flex;
   min-height: 360px;
+  flex-direction: column;
   grid-column: span 6;
   padding: 30px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -771,16 +812,13 @@
 }
 
 .flowFeatureCard > ul {
-  position: absolute;
+  position: relative;
   z-index: 2;
-  right: 28px;
-  bottom: 27px;
-  left: 28px;
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
-  margin: 0;
-  padding: 0;
+  margin: auto 0 0;
+  padding: 24px 0 0;
   list-style: none;
 }
 
@@ -1231,6 +1269,8 @@
 }
 
 @media (max-width: 1100px) {
+  .flowHeader { gap: 16px; }
+  .flowNav { gap: 20px; }
   .flowHero {
     min-height: auto;
     grid-template-columns: 1fr;
@@ -1257,7 +1297,7 @@
 }
 
 @media (max-width: 780px) {
-  .flowHeader { width: calc(100% - 24px); grid-template-columns: 1fr auto; }
+  .flowHeader { width: calc(100% - 24px); grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
   .flowNav { display: none; }
   .flowHero { grid-template-columns: minmax(0, 1fr); padding: 132px 24px 76px; }
   .flowHero h1 { font-size: clamp(44px, 10.5vw, 66px); }
@@ -1289,6 +1329,7 @@
   .flowBrandMark img { width: 31px; height: 31px; }
   .flowBrandCopy strong { font-size: 14px; }
   .flowBrandCopy small { font-size: 6px; }
+  .flowHeaderActions { gap: 6px; }
   .flowHomeLink { min-height: 40px; padding: 0 12px; }
   .flowHomeLink span:last-child { display: none; }
   .flowHero { padding: 106px 18px 70px; }
@@ -1325,7 +1366,6 @@
   .flowStatRail > div + div { padding-left: 0; border-left: 0; }
   .flowFeatureGrid { display: block; }
   .flowFeatureCard { min-height: 375px; margin-top: 12px; padding: 24px; border-radius: 20px; }
-  .flowFeatureCard > ul { right: 22px; bottom: 22px; left: 22px; }
   .flowWorkflowList > li { min-height: 205px; padding: 22px; }
   .flowMethodPanel { gap: 15px; margin-top: 52px; padding: 28px 22px; border-radius: 22px; }
   .flowLattice { width: 150px; height: 150px; }
@@ -1342,6 +1382,11 @@
   .flowDownloadMeta > span { font-size: 7px; }
   .flowFooter { min-height: 240px; grid-template-columns: 1fr; gap: 25px; padding: 46px 18px 96px; }
   .flowFooterLinks { flex-wrap: wrap; justify-content: flex-start; }
+}
+
+@media (max-width: 380px) {
+  .flowBrandMark { display: none; }
+  .flowBrandCopy small { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
