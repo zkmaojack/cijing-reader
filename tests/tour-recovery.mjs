@@ -67,7 +67,47 @@ try {
   assert.deepEqual(await a.js(values), [body, title, false]);
   assert.equal(await a.js('localStorage.getItem("yujie-tour-done-v1")'), null);
   console.log("PASS history write failure retains article and suppresses first-run tour");
-  await a.close();
+
+  // Discard only the unsaved changes, keeping the previously saved article.
+  await a.js(`
+    localStorage.setItem("yujie-tour-done-v1", "1");
+    ${failWrites("cijing-editor-draft-v2")}
+    $("#article").value = "DISCARD-ME";
+    $("#article").dispatchEvent(new Event("input", {bubbles:true})); true`);
+  await a.ui("close");
+  await a.until('$("#saveFailureDialog").open && /应急副本|Recovery copy saved/.test($("#draftStatus").textContent)');
+  await a.js('$("#discardOnClose").click(); true');
+  assert.equal(await Promise.race([a.exited, sleep(4000).then(() => "timeout")]), 0);
+  await sleep(500);
+  a = await start();
+  assert.equal(a.url, origin);
+  await a.until("state.draftReady");
+  assert.deepEqual(await a.js(values), ["", "", false]);
+  assert.equal(await a.js('JSON.stringify(localStorage).includes("DISCARD-ME")'), false);
+  await a.js('$("[data-editor-action=history]").click(); $("#historyList .button").click(); true');
+  assert.deepEqual(await a.js(values), [body, title, false]);
+  console.log("PASS discard removes recovery copy and keeps previous saved article on restart");
+  assert.equal(await a.close(), 0);
+
+  for (const mode of ["error", "timeout"]) {
+    await sleep(500);
+    a = await start();
+    await a.until("state.draftReady");
+    await a.js(`
+      ${failWrites("cijing-editor-draft-v2")}
+      state.editorTools.discardRecovery = () => ${mode === "error"
+        ? 'Promise.reject(new Error("test deletion failure"))'
+        : 'new Promise(() => {})'};
+      true`);
+    await a.ui("close");
+    await a.until('$("#saveFailureDialog").open');
+    const before = Date.now();
+    await a.js('$("#discardOnClose").click(); true');
+    assert.equal(await Promise.race([a.exited, sleep(4000).then(() => "timeout")]), 0);
+    const elapsed = Date.now() - before;
+    if (mode === "timeout") assert.ok(elapsed >= 950);
+    console.log("PASS discard closes on deletion", mode, elapsed, "ms");
+  }
 } finally {
   for (const child of children) child.kill();
 }

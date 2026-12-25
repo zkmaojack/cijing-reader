@@ -582,6 +582,14 @@
     return recoveryDraft;
   }
 
+  async function discardRecovery() {
+    clearTimeout(editorState.draftTimer);
+    editorState.paused = true;
+    recoveryDraft = null;
+    // A readwrite transaction on the same store queues behind any pending save.
+    if (recoveryDb) await recoveryTransaction("readwrite", store => store.delete("latest"));
+  }
+
   function saveDraft() {
     clearTimeout(editorState.draftTimer);
     if (editorState.paused) return true;
@@ -900,6 +908,7 @@
       undo,
       redo,
       saveNow: saveDraft,
+      discardRecovery,
       openBlank,
       swapArticle,
       captureHistory,

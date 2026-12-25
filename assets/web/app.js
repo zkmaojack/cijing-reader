@@ -1104,7 +1104,23 @@ function wireEvents() {
     $("#newArticleDialog").close();
     startNewArticle();
   };
-  $("#discardOnClose").onclick = () => window.ipc.postMessage("close:discard");
+  $("#discardOnClose").onclick = async () => {
+    $("#saveFailureDialog").inert = true;
+    let timer;
+    try {
+      await Promise.race([
+        state.editorTools.discardRecovery(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Recovery deletion timed out")), 1000);
+        }),
+      ]);
+    } catch (error) {
+      console.warn("Could not discard recovery copy before closing", error);
+    } finally {
+      clearTimeout(timer);
+      window.ipc.postMessage("close:discard");
+    }
+  };
   $("#docxBtn").addEventListener("click", () => generateFile("docx"));
   $("#pdfBtn").addEventListener("click", () => generateFile("pdf"));
   $("#interfaceLanguage").addEventListener("change", () => {
@@ -1219,6 +1235,7 @@ async function boot() {
 // Never overwrite a previous draft with the blank form while profiles load.
 window.flushDraftForClose = () => {
   if (!window.__CPUI_HOST__) return;
+  if ($("#saveFailureDialog").inert) return;
   const saved = !state.draftReady || state.editorTools.saveNow();
   window.ipc.postMessage(saved ? "close:saved" : "close:failed");
   if (!saved && !$("#saveFailureDialog").open) $("#saveFailureDialog").showModal();

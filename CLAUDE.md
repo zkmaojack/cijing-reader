@@ -4,6 +4,8 @@
 
 ## 当前版本 2.0.1（保存修复待 Claude 独立复测）
 
+36e1920 经 Claude 复测通过。后续修复了“放弃修改并关闭”后应急副本重新出现的问题。关闭前暂停保存，等待删除事务完成，报错或超过 1 秒仍关闭，此时副本可能保留。下方 tests/tour-recovery.mjs 现为 5/5，新增放弃后重启、删除报错、删除超时。cargo test --offline 34/34。已重新运行 tools/build-installer.ps1，请 Claude 复测最新提交并重新扫描新包，之前的扫描结果仅适用于旧包。
+
 Codex 在 0033946 后修改 assets/web/app.js、editor-tools.js 和 tour.js，引导打开前先保存，失败则提示并取消。启动归档失败保留原文，跳过自动引导。草稿主存储写入失败时尝试在同源 IndexedDB 保存一份应急副本，重启取较新版本，主存储恢复后清理。应急写入完成前强退、磁盘完全写满或端口变化时无法保证恢复。
 
 复测请串行运行，避免与安装测试争用端口。Codex 已通过 cargo fmt -- --check、cargo test --offline（34/34）、四个 JS 文件的 node --check，以及以下命令。
