@@ -3,7 +3,6 @@
 
   const DRAFT_KEY = "cijing-editor-draft-v2";
   const HISTORY_KEY = "cijing-editor-history-v2";
-  const MAX_HISTORY = 20;
   const MAX_UNDO = 100;
   const HISTORY_INTERVAL = 45_000;
   const AUTOSAVE_DELAY = 700;
@@ -35,6 +34,12 @@
     lastUndoAt: 0,
     draftTimer: null,
     lastHistoryAt: 0,
+    // While the tour shows its sample, nothing is written.
+    paused: false,
+    // Identifies the article in the history, through every edit of its title and text.
+    doc: "",
+    // The example as loaded. Until it is edited, it is not worth keeping.
+    sample: null,
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -65,10 +70,6 @@
       `${words} 词 · ${sentences} 句 · ${paragraphs} 段 · ${minutes} 分钟`,
       { words, sentences, paragraphs, minutes },
     );
-  }
-
-  function newId() {
-    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   }
 
   function pushUndo(value = editorState.article.value) {
@@ -122,6 +123,15 @@
       event.inputType?.includes("Paste") ||
       event.inputType?.includes("Drop") ||
       event.inputType?.startsWith("delete");
+    const { selectionStart, selectionEnd, value } = editorState.article;
+    // Replacing or deleting nearly the whole article, however short, keeps the old one first.
+    if (value.trim().length > 10 && selectionEnd - selectionStart > value.trim().length * 0.8) {
+      try {
+        captureHistory("替换前");
+      } catch (error) {
+        console.warn("Could not keep the replaced article", error.name);
+      }
+    }
     if (immediate || now - editorState.lastUndoAt > 650) {
       pushUndo();
       editorState.lastUndoAt = now;
@@ -521,44 +531,75 @@
       updatedAt: Date.now(),
       article: editorState.article.value,
       fields,
+      doc: editorState.doc,
+      sample: isSample() || undefined,
     };
   }
 
-  function readHistory() {
-    try {
-      const history = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-      return Array.isArray(history) ? history : [];
-    } catch {
-      return [];
-    }
+  function isSample() {
+    const { sample, article } = editorState;
+    return Boolean(sample) && article.value === sample.text && $("#title").value === sample.title;
   }
 
-  function draftSignature(draft) {
-    return JSON.stringify({
-      article: draft.article,
-      title: draft.fields?.title,
-    });
+  // The next text belongs to another article than the last one.
+  function newArticle(sample = null) {
+    editorState.doc = window.YujieHistory.newId();
+    editorState.sample = sample;
   }
 
-  function captureHistory(reason = "自动版本") {
-    const draft = collectDraft();
-    if (!draft.article.trim() && !draft.fields.title?.trim()) return;
-    const history = readHistory();
-    if (history[0] && draftSignature(history[0].draft) === draftSignature(draft)) return;
-    history.unshift({
-      id: newId(),
-      timestamp: Date.now(),
-      reason,
-      draft,
-    });
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, MAX_HISTORY)));
+  /** Throws when the history cannot be written, so that callers never drop the article. */
+  function captureHistory(reason = "自动版本", draft = collectDraft()) {
+    if (editorState.paused) return;
+    const doc = window.YujieHistory.capture(reason, draft);
+    if (!doc) return;
+    if (draft.doc === editorState.doc) editorState.doc = doc;
     editorState.lastHistoryAt = Date.now();
+  }
+
+  // localStorage can reach its own quota while IndexedDB still has space.
+  // Keep one emergency snapshot. A failed primary save still blocks the tour.
+  let recoveryDb;
+  let recoveryDraft;
+
+  function recoveryTransaction(mode, action) {
+    return new Promise((resolve, reject) => {
+      const tx = recoveryDb.transaction("draft", mode, { durability: "strict" });
+      const request = action(tx.objectStore("draft"));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  async function readRecovery() {
+    recoveryDb = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("yujie-draft-recovery", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("draft");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    recoveryDraft = await recoveryTransaction("readonly", store => store.get("latest"));
+    return recoveryDraft;
+  }
+
+  async function discardRecovery() {
+    clearTimeout(editorState.draftTimer);
+    editorState.paused = true;
+    recoveryDraft = null;
+    // A readwrite transaction on the same store queues behind any pending save.
+    if (recoveryDb) await recoveryTransaction("readwrite", store => store.delete("latest"));
   }
 
   function saveDraft() {
     clearTimeout(editorState.draftTimer);
+    if (editorState.paused) return true;
+    const draft = collectDraft();
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(collectDraft()));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      if (recoveryDraft) {
+        recoveryDraft = null;
+        recoveryTransaction("readwrite", store => store.delete("latest"))
+          .catch(error => console.warn("Recovery cleanup failed", error));
+      }
       const status = $("#draftStatus");
       status.className = "saved";
       const time =
@@ -576,6 +617,20 @@
     } catch {
       $("#draftStatus").className = "";
       $("#draftStatus").textContent = t("editor.saveFailed", "草稿保存失败");
+      if (recoveryDb) {
+        recoveryDraft = draft;
+        recoveryTransaction("readwrite", store => store.put(draft, "latest"))
+          .then(() => {
+            if (recoveryDraft === draft && !$("#draftStatus").className) {
+              $("#draftStatus").textContent = bilingual("草稿保存失败，已创建应急副本", "Draft save failed. Recovery copy saved.");
+            }
+          })
+          .catch(error => {
+            console.warn("Recovery save failed", error);
+            if (recoveryDraft !== draft) return;
+            editorState.options.showToast?.(bilingual("应急副本保存失败，请复制文章后再关闭", "Recovery failed. Copy your article before closing."));
+          });
+      }
       return false;
     }
   }
@@ -600,6 +655,8 @@
       }
     });
     editorState.article.value = String(draft.article || "");
+    newArticle();
+    if (draft.doc) editorState.doc = draft.doc;
     editorState.undoStack.length = 0;
     editorState.redoStack.length = 0;
     updateStats();
@@ -625,93 +682,72 @@
     }
   }
 
-  function restoreDraft() {
+  // The app opens blank, so that nobody else sees the last article. It moves to the history,
+  // and the settings stay.
+  async function openBlank() {
+    const recovery = await readRecovery().catch(error => console.warn("Recovery unavailable", error));
+    let draft;
     try {
-      const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
-      backupManualAnnotations();
-      return applyDraft(draft);
+      draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
     } catch {
-      return false;
+      console.warn("Could not read draft");
     }
+    if (recovery && (!draft || recovery.updatedAt >= (draft.updatedAt || 0))) draft = recovery;
+    try {
+      backupManualAnnotations();
+    } catch (error) {
+      console.warn("Legacy storage unavailable", error);
+    }
+    if (!draft || typeof draft !== "object") return { restored: false, allowTour: true };
+    const hadText = !draft.sample && Boolean(draft.article?.trim() || draft.fields?.title?.trim());
+    try {
+      captureHistory("上次的文章", draft);
+    } catch (error) {
+      // Showing the article is better than losing it.
+      console.warn("Could not move the last article to the history", error.name);
+      applyDraft(draft);
+      $("#draftStatus").className = "";
+      $("#draftStatus").textContent = bilingual("历史保存失败，已保留原文章", "History save failed. Your article is still open.");
+      return { restored: true, allowTour: false };
+    }
+    applyDraft({ ...draft, doc: "", article: "", fields: { ...draft.fields, title: "" } });
+    const saved = saveDraft();
+    if (saved && hadText) {
+      $("#draftStatus").className = "";
+      $("#draftStatus").textContent = bilingual("上次的文章在“历史”中", "Your last article is in History");
+    }
+    return { restored: true, allowTour: saved };
   }
 
-  function renderHistory() {
-    const list = $("#historyList");
-    const history = readHistory();
-    list.innerHTML = "";
-    if (!history.length) {
-      const empty = document.createElement("p");
-      empty.className = "history-empty";
-      empty.textContent = t(
-        "history.empty",
-        "尚未生成历史版本。继续编辑后会自动保存。",
-      );
-      list.appendChild(empty);
-      return;
-    }
-    const groups = new Map();
-    history.forEach((entry) => {
-      const name = entry.draft?.fields?.title?.trim() || entry.draft?.article?.trim().split("\n")[0].slice(0, 64)
-        || bilingual("未命名文章", "Untitled");
-      if (!groups.has(name)) {
-        const group = document.createElement("details");
-        const summary = document.createElement("summary");
-        summary.textContent = name;
-        group.open = !groups.size;
-        group.append(summary);
-        list.append(group);
-        groups.set(name, group);
-      }
-      const group = groups.get(name);
-      const row = document.createElement("article");
-      row.className = "history-item";
-      const main = document.createElement("div");
-      const title = document.createElement("strong");
-      title.textContent =
-        entry.draft?.fields?.title?.trim() || t("history.untitled", "未命名文章");
-      const preview = document.createElement("p");
-      preview.textContent =
-        String(entry.draft?.article || "").replace(/\s+/g, " ").slice(0, 100) ||
-        t("history.blank", "空白草稿");
-      const meta = document.createElement("small");
-      meta.textContent =
-        `${new Date(entry.timestamp).toLocaleString()} · ${t(entry.reason || "自动版本", entry.reason || "自动版本")} · ` +
-        countWords(entry.draft?.article || "") + bilingual(" 词", " words");
-      main.append(title, preview, meta);
-      const actions = document.createElement("div");
-      actions.className = "history-actions";
-      const restore = document.createElement("button");
-      restore.type = "button";
-      restore.className = "button small";
-      restore.textContent = t("action.restore", "恢复");
-      restore.addEventListener("click", () => {
-        captureHistory("恢复前");
-        applyDraft(entry.draft);
-        saveDraft();
-        $("#historyDialog").close();
-        editorState.options.showToast?.("历史版本已恢复");
-      });
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "button small icon ghost";
-      remove.textContent = "×";
-      remove.setAttribute("aria-label", bilingual("删除历史版本", "Delete history version"));
-      remove.addEventListener("click", () => {
-        const next = readHistory().filter((candidate) => candidate.id !== entry.id);
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-        renderHistory();
-      });
-      actions.append(restore, remove);
-      row.append(main, actions);
-      group.appendChild(row);
-      group.firstChild.textContent = name + " · " + (group.children.length - 1);
-    });
+  // Shows another article without touching the undo steps or the saved draft.
+  function swapArticle({ title, text }, paused) {
+    const previous = { title: $("#title").value, text: editorState.article.value };
+    clearTimeout(editorState.draftTimer);
+    editorState.paused = paused;
+    $("#title").value = title;
+    editorState.article.value = text;
+    updateStats();
+    return previous;
   }
 
   function openHistory() {
+    if ($("#exportMenu").open) $("#exportMenu").close();
+    if (document.querySelector("dialog[open]")) return;
     saveDraft();
-    renderHistory();
-    openDialog($("#historyDialog"));
+    try {
+      captureHistory();
+    } catch (error) {
+      console.warn("Could not add the current article to the history", error.name);
+    }
+    $("#dictionaryPopover").hidden = true;
+    window.YujieHistory.show();
+  }
+
+  function openFromHistory(draft, doc) {
+    captureHistory("打开其他文章前");
+    applyDraft({ ...draft, doc });
+    saveDraft();
+    editorState.options.showToast?.(bilingual("已打开文章", "Article opened"));
   }
 
   function toolbarAction(event) {
@@ -745,6 +781,7 @@
     $("#tidyArticle").onchange = event => {
       const action = event.target.value;
       event.target.value = "";
+      if (action === "break") editorState.options.insertBreak?.();
       if (action === "cleanup") transformArticle(cleanArticleText, bilingual("格式清理", "Clean formatting"));
       if (action === "normalize") transformArticle(normalizeEnglishText, bilingual("英文规范", "Normalize English"));
     };
@@ -807,6 +844,13 @@
   function init(options = {}) {
     editorState.options = options;
     editorState.article = $("#article");
+    newArticle();
+    window.YujieHistory.init({
+      open: openFromHistory,
+      currentDoc: () => editorState.doc,
+      current: collectDraft,
+      modelReady: () => !editorState.paused && Boolean(options.modelReady?.()),
+    });
     wireEditorEvents();
     updateStats();
     return {
@@ -814,8 +858,12 @@
       undo,
       redo,
       saveNow: saveDraft,
-      restoreDraft,
+      discardRecovery,
+      openBlank,
+      swapArticle,
       captureHistory,
+      newArticle,
+      isSample,
       beforeDestructive(reason = "修改前") {
         captureHistory(reason);
       },

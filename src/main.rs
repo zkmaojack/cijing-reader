@@ -13,6 +13,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const INDEX_HTML: &str = include_str!("../assets/web/index.html");
 const I18N_JS: &str = include_str!("../assets/web/i18n.js");
+const TOUR_JS: &str = include_str!("../assets/web/tour.js");
+const HISTORY_JS: &str = include_str!("../assets/web/history.js");
 const PAGINATION_JS: &str = include_str!("../assets/web/pagination.js");
 const APP_JS: &str = include_str!("../assets/web/app.js");
 const EDITOR_TOOLS_JS: &str = include_str!("../assets/web/editor-tools.js");
@@ -24,6 +26,7 @@ const PROFILES_TSV: &str = include_str!("../assets/data/profiles.tsv");
 const TIERS_TSV: &str = include_str!("../assets/data/tiers.tsv");
 const BASIC_WORDS: &str = include_str!("../assets/data/basic_words.txt");
 const SEED_LEXICON_TSV: &str = include_str!("../assets/data/seed_lexicon.tsv");
+const DEMO_TITLE: &str = "The Boeing 777-300ER";
 const DEMO_TEXT: &str = include_str!("../assets/data/demo.txt");
 const ECDICT_TSV: &[u8] = include_bytes!("../assets/data/ecdict.tsv");
 const CMUDICT: &[u8] = include_bytes!("../assets/data/cmudict.dict");
@@ -82,6 +85,8 @@ mod gloss;
 mod local_ai;
 mod models;
 mod profile;
+#[cfg(windows)]
+mod update;
 use models::background_command;
 
 struct AppState {
@@ -2628,6 +2633,20 @@ fn profiles_json(state: &AppState) -> String {
     format!("{{\"profiles\":[{profiles}],\"default_grade\":\"P4\"}}")
 }
 
+/// Titles, topic words and search help for the history page, from the local model.
+fn handle_article_info(state: &AppState, body: &str) -> (u16, String) {
+    let question = json_string(body, "kind").and_then(|kind| local_ai::Question::parse(&kind));
+    let text = json_string(body, "text").unwrap_or_default();
+    let (Some(question), false) = (question, text.trim().is_empty()) else {
+        return (400, "{\"ok\":false,\"state\":\"failed\"}".to_string());
+    };
+    let payload = match state.local_ai.ask(question, &text) {
+        Ok(answer) => format!("{{\"ok\":true,\"text\":\"{}\"}}", json_escape(&answer)),
+        Err(reason) => format!("{{\"ok\":false,\"state\":\"{reason}\"}}"),
+    };
+    (200, payload)
+}
+
 fn handle_dictionary(state: &AppState, body: &str) -> (u16, String) {
     let word = json_string(body, "word").unwrap_or_default();
     let target_language = target_language(body);
@@ -3942,6 +3961,8 @@ fn route_request(
         ("GET", "/") | ("GET", "/index.html") => html(INDEX_HTML),
         ("GET", "/i18n.js") => text(I18N_JS, "text/javascript; charset=utf-8"),
         ("GET", "/pagination.js") => text(PAGINATION_JS, "text/javascript; charset=utf-8"),
+        ("GET", "/history.js") => text(HISTORY_JS, "text/javascript; charset=utf-8"),
+        ("GET", "/tour.js") => text(TOUR_JS, "text/javascript; charset=utf-8"),
         ("GET", "/app.js") => text(APP_JS, "text/javascript; charset=utf-8"),
         ("GET", "/editor-tools.js") => text(EDITOR_TOOLS_JS, "text/javascript; charset=utf-8"),
         ("GET", "/styles.css") => text(STYLES_CSS, "text/css; charset=utf-8"),
@@ -3950,7 +3971,7 @@ fn route_request(
         ("GET", "/api/demo") => json(
             200,
             format!(
-                "{{\"title\":\"Lesson 37 The Tea Rose\",\"text\":\"{}\"}}",
+                "{{\"title\":\"{DEMO_TITLE}\",\"text\":\"{}\"}}",
                 json_escape(DEMO_TEXT)
             ),
         ),
@@ -3974,6 +3995,17 @@ fn route_request(
         ("POST", "/api/context/download") => {
             state.local_ai.download();
             json(200, state.local_ai.status_json())
+        }
+        ("POST", "/api/article-info") => {
+            let (status, payload) = handle_article_info(state, body);
+            json(status, payload)
+        }
+        ("POST", "/api/article-info/forget") => {
+            let all = json_bool(body, "all") == Some(true);
+            let article = json_string(body, "text").unwrap_or_default();
+            let keep = json_string(body, "keep").unwrap_or_default();
+            state.local_ai.forget((!all).then_some(&article), &keep);
+            json(200, "{\"ok\":true}".to_string())
         }
         ("POST", "/api/builtin-translate") => {
             let (status, payload) = handle_builtin_translate(state, body);
@@ -4188,7 +4220,7 @@ fn main() -> Result<(), String> {
             &state,
             DEMO_TEXT,
             &output,
-            "Lesson 37 The Tea Rose",
+            DEMO_TITLE,
             "",
             true,
             "P4",
@@ -5234,7 +5266,7 @@ mod windows_gui {
     }
 
     unsafe fn insert_demo(data: &mut GuiData) {
-        unsafe { set_text(data.title_edit, "Lesson 37 The Tea Rose") };
+        unsafe { set_text(data.title_edit, DEMO_TITLE) };
         unsafe { set_text(data.article_edit, DEMO_TEXT) };
         let default_index = data
             .state
@@ -5777,7 +5809,7 @@ mod tests {
             state(),
             DEMO_TEXT,
             &output,
-            "Lesson 37 The Tea Rose",
+            DEMO_TITLE,
             "glittered=ˈɡlɪt.ərd=闪闪发光",
             true,
             "P4",

@@ -2,9 +2,38 @@
 
 本文件供 Codex 与 Claude Opus 5.6 异步协作。开始工作前先看用户最新要求、git status、git diff 和 README.md，保留已有未提交改动。文档列的是目标和验收依据，实际完成情况以源码和测试为准。
 
-## 当前版本 2.0.0（请 Codex 复核）
+## 当前版本 2.0.1（用户已同意合并和发布，2026-12-25）
 
-由 Claude 完成，已发布安装包。以下内容与本文其他段落冲突时，以本节为准。旧版本的程序、源码备份和交付记录已清理，需要时查 git 历史。
+保存修复（36e1920、cd0094e）由 Codex 完成，Claude 已独立复测通过。更新按钮、历史页面和顶栏整合由 Claude 完成，都在 2.0.1 中。
+
+Codex 在 dcbf063 后将 src/desktop.rs 的关闭状态拆成 Saved 和 Discarded。仅 Saved 允许启动安装程序。放弃时取消待安装任务并退出。Claude 已复测通过，tests/installer/update.mjs 中的放弃场景在修复前的版本上会失败。
+
+Codex 复核发现的两处风险由 Claude 修复：
+
+- history.js 的 capture：自动版本只有在旧内容几乎都还在时才合并（contains），无关短文另起一行（unrelated）。版本超过 5 个时先去掉自动版本，留下“替换前”。相同内容再次保存为“替换前”时会改掉原来的自动标记。只有尚未保存过的新文章与某一行的最新版本完全相同，才并入那一行。编辑框中选中八成以上正文后粘贴、输入或删除，都会先存一个版本。
+- local_ai.rs 的 forget：在同一把锁内清理内存、文件、排队的释义和标题任务，并作废正在推理的结果。网页同时传来正在编辑的文章（keep），其中的句子不删。只清理历史中保存过的文字，编辑过程中写过又改掉、没有存成版本的句子要到“清空全部历史”时才清掉。
+
+接下来（2.0.2，动手前请先和用户确认）：
+
+1. 文章不再依赖端口。草稿和历史存在 localStorage，与 127.0.0.1:8765 绑定，端口被其他程序占用时看不到文章。
+2. 清理没有存成历史版本的释义缓存句子，见下面 forget 的限制。
+3. 发布 2.0.2 时，从真实的 GitHub Release 验证一次 2.0.1 的更新按钮。
+4. 用户的软件装在仓库中的 2.0.1/ 文件夹，不要删除、提交或当作测试目录。
+
+- 顶栏只有新建、历史、设置、导出，不要再加按钮。导出菜单是网页的 #exportMenu，因为原生菜单会被 WebView 盖住，它打开时不算 modal。语言、深浅色、引导和更新在设置面板的“软件”一栏。
+- assets/web/history.js：历史的保存、列表、搜索和标题。每条记录的 doc 标明属于哪篇文章，粘贴了差别很大的正文会另算一篇。保留 30 篇、每篇 5 个版本、总长 250 万字符，没有 doc 的旧记录不受 5 个版本的限制。没有改动过的示例不保存。
+- 标题、主题词和译文存在 localStorage 的 yujie-history-notes-v1，删除文章时一起删除，/api/article-info/forget 同时清理释义缓存中的句子。清空全部历史还会删除旧标注备份。关闭历史前可以撤销。
+- src/local_ai.rs 的 Question：搜索优先，其次是释义，最后是标题。“结合文章选释义”关闭或没有模型时不生成标题，搜索只比较文字。
+
+- 保存失败时不进入引导，草稿另存到同源 IndexedDB 的应急副本，重启时取较新的版本。“放弃修改并关闭”会先删除副本，报错或超过 1 秒仍关闭，此时副本可能保留。应急写入完成前强退、磁盘完全写满或端口变化时无法保证恢复。
+- src/update.rs：点“检查更新”后才访问 GitHub，读取本仓库最新 Release，按数字比较版本，下载 yujie-reader-v<版本>-setup.exe 并核对接口给出的 SHA256。软件中不放任何令牌。YUJIE_UPDATE_TEST 只接受 http://127.0.0.1: 开头的测试地址。
+- src/desktop.rs 的 continue_update：网页确认保存后才启动安装程序并退出。保存失败或超时就取消更新，这一点与普通关闭不同。有对话框或导出时先等待。
+- 安装程序 --update <文件夹>：等旧程序退出，覆盖原位置后自动打开，不重新下载模型，不补建已删除的桌面快捷方式。没有 uninstall.exe 的免安装副本会打开普通安装界面。
+- 发布新版本时必须上传上述文件名的安装包，标签为 v<版本>，否则旧版收不到更新。更新时同步修改 README 开头的版本号和链接。
+
+新增测试：node tests/preview-pan/desktop/history.mjs --ai（38 项，用真实模型，约一分半，不加 --ai 为 32 项），node tests/tour-recovery.mjs（5 项），node tests/installer/update.mjs（18 项，用本机服务器代替 GitHub）。窗口测试请串行运行。
+
+由 Claude 完成。以下内容与本文其他段落冲突时，以本节为准。旧版本的程序、源码备份和交付记录已清理，需要时查 git 历史。
 
 用户已确认的决定，不要改回：
 
@@ -12,10 +41,14 @@
 - 点击导出先弹出系统保存窗口，再生成文件。不写入 output，关闭软件时删除 output 中由旧版导出的文件。
 - 释义结合文章，使用免费的本机模型，文章不离开电脑。最低配置为 8 GB 内存、核显。模型只保留低档 Hy-MT3-1.8B Q4_K_M，不做中、高档。
 - 安装程序使用 CPUI，用户可选择安装位置和是否下载模型。
+- 每次打开都是空白页，上次的文章进入历史，避免别人看到。年级和排版设置保留。
+- 示例文章是波音 777-300ER 介绍（assets/data/demo.txt），只在点“示例”或引导时出现。首次打开显示操作引导。
 
 实现：
 
 - src/desktop.rs：CPUI 操作栏和设置面板在 WebView 旁边。历史和确认框是网页 dialog，因为原生弹窗会被 WebView 盖住。消息：网页到原生 state:<JSON>、export-choose、export-save、open-file、open-folder、close:saved|failed|discard；原生到网页 window.desktopSet、window.desktopExport。
+- assets/web/tour.js：操作引导，共 15 步。期间用示例文章替换编辑区，editor-tools.js 的 paused 停止保存，结束后还原。操作栏和设置面板是原生的，由 state 消息的 tour 字段（view、actions、reading、layout、paper）通知 desktop.rs 标出。
+- editor-tools.js 的 openBlank：启动时把草稿放进历史，存不进历史时仍显示原文章，避免丢失。
 - src/main.rs：导出先写入系统临时目录，保存后删除。clean_exports 只删除名称符合旧版导出格式的文件。
 - src/profile.rs：草稿固定存在 %LOCALAPPDATA%/YujieReader/WebView2。首次启动复制程序旁最近使用的 *.exe.WebView2 草稿，原文件夹不动。同一数据目录只开一个窗口。草稿仍与端口绑定，8765 被其他程序占用时会看不到。--native 和 --legacy-host 窗口没有接入固定位置。
 - src/models.rs：模型的地址、大小、校验、下载和删除，软件与安装程序共用。两个模型来源先测速再选。更换模型时同时改 src/local_ai.rs 的缓存文件名和 licenses/hy-mt/。
@@ -25,16 +58,16 @@
 
 验证命令（先设置 $env:CARGO_TARGET_DIR="$PWD/target/claude-ui"）：
 
-1. cargo fmt --all -- --check，cargo test --offline（34 项）
+1. cargo fmt --all -- --check，cargo test --offline（43 项）
 2. powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1，输出在 target/claude-ui/dist
-3. node tests/installer/run.mjs（21 项，含真实下载约 1.4 GB；--no-download 为 17 项）
+3. node tests/installer/run.mjs（22 项，含真实下载约 1.4 GB，不要与其他窗口测试同时运行，草稿与端口绑定）
 4. node tests/preview-pan/run.mjs --label v2 --exe target/claude-ui/release/yujie-reader.exe（边界 120，交互与一致性 186）
-5. node tests/preview-pan/ui-audit.mjs（528 个界面状态），node tests/preview-pan/desktop/run.mjs（52 项）
+5. node tests/preview-pan/ui-audit.mjs（1392 个界面状态），node tests/preview-pan/desktop/run.mjs（54 项），node tests/preview-pan/desktop/tour.mjs（引导和空白启动，13 项）
 6. node tests/gloss/run.mjs --ai，node tests/preview-pan/desktop/context.mjs --download（18 项）。需要 target/local-ai/ai 中有模型和 llama 文件夹，可从已安装的 ai 文件夹复制。
 
 释义准确率（tests/gloss，例句共 148 个）：fresh 组 38/40，new 组 39/40。这两组是规则写好后才编写的。dev 27/28、test 36/38，写词表前已看过，不能当作公平评分。
 
-未验证：真实的 8 GB 核显电脑，Windows 10，没有 WebView2 的电脑，杀毒软件和 SmartScreen 的实际提示，实体打印机，中文输入法，跨显示器缩放，触摸，Word 中的实际显示。安装包没有代码签名。
+未验证：真实的 8 GB 核显电脑，Windows 10，没有 WebView2 的电脑，杀毒软件和 SmartScreen 的实际提示，实体打印机，中文输入法，跨显示器缩放，触摸，Word 中的实际显示。安装包没有代码签名。Windows Defender 曾把 2.0.1 开发版的卸载程序误报为 Bearfoos.A!ml，补上版本信息后不再报警。发布前请用 MpCmdRun -DisableRemediation 扫描安装包和 payload 中的文件。
 
 ## 用户目标
 
@@ -44,7 +77,7 @@
 - 标题随正文，年级置顶。提供紧凑、标准、大字、超大及自定义模板，整体缩放影响打印，预览缩放仅影响屏幕。高级字号和间距按需展开。支持横竖纸张、四边页边距和恢复默认排版。
 - 预览和 PDF 使用相同分页算法，普通段落尽量整段保留，长段可拆，单词和音标不拆散。支持预览中插入与取消分页、定位原文、横向拖动、跳页。底部常驻水平滑动栏，纸张窄于窗口时也可左右移动。Word 保留手动分页和独立字号。实际验证页数，避免承诺 Word 与 PDF 完全相同。
 - 保留历史。清理格式与英文规范分开执行，后者会改写原文。
-- 优化新建、草稿恢复、按文章浏览历史、统计、导出和打印。保护旧草稿及缓存。未取得文章样本前不要猜测《SEA TURTLES》《拐杖》的错误。用户已明确暂不处理“我的电脑消失”。
+- 优化新建、草稿恢复、按文章浏览历史、统计、导出和打印。保护旧草稿及缓存。未取得文章样本前不要猜测用户文章的错误。用户已明确暂不处理“我的电脑消失”。
 - 未经用户要求，不改官网、不发布版本、不推送远程。协作时先约定各自负责的文件和验收范围，避免覆盖其他人的修改。交接时说明已验证项、剩余问题及测试命令。
 
 ## 工程和验收

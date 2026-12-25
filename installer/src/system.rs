@@ -100,6 +100,10 @@ pub fn create_shortcuts(program: &Path, desktop: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn has_desktop_shortcut() -> bool {
+    known_folder(&FOLDERID_Desktop).is_some_and(|folder| folder.join(SHORTCUT).exists())
+}
+
 pub fn remove_shortcuts() {
     for id in [&FOLDERID_Programs, &FOLDERID_Desktop] {
         if let Some(folder) = known_folder(id) {

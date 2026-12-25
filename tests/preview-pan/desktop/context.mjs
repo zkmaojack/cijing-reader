@@ -38,7 +38,7 @@ async function installed() {
   check("关闭开关后只用本地词典", (await a.js('$("#contextNote").textContent')) === "只使用本地词典。" && (await gloss(a, "address")) === "解决", [await gloss(a, "address")]);
   check("运行中只有一个模型进程", servers(dir) === 1, servers(dir));
   await a.close(); await sleep(400); check("关闭后模型进程已退出", servers(dir) === 0, servers(dir));
-  a = await launch(path.join(dir, "yj-test.exe"), dir); await a.until('state.previewState==="ready"'); check("记住开关状态", !(await a.js('$("#contextGloss").checked')));
+  a = await launch(path.join(dir, "yj-test.exe"), dir); await type(a, text); await a.until('state.previewState==="ready"'); check("记住开关状态", !(await a.js('$("#contextGloss").checked')));
   await a.js('desktopSet("contextGloss","true")'); await sleep(1500); check("重新打开直接用已保存的结果", /岸/.test(await gloss(a, "bank")) && servers(dir) === 0, [await gloss(a, "bank"), servers(dir)]);
   await type(a, "The dog began to bark at the stranger."); await a.until('contextStatus?.state==="working"||contextStatus?.state==="ready"&&!contextShown', "再次启动", 300);
   for (let n = 0; n < 50 && !servers(dir); n++) await sleep(100);

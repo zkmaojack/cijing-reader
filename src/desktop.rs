@@ -2,6 +2,7 @@
 //! child WebView keeps the editor, print layout, dictionary and draft state in
 //! one document. The panel shows a copy of that state and sends changes back, so
 //! there is only ever one owner of the settings.
+use super::update::{self, Problem, State, Updater};
 use super::{app_temp_dir, background_command, json_bool, json_escape, json_string};
 use cpui::{
     App, AppControl, Appearance, Bitmap, Color, FileDialog, FileDialogOutcome, Options, Theme, Ui,
@@ -27,7 +28,16 @@ enum Closing {
     #[default]
     Idle,
     Waiting(Instant),
-    Ready,
+    Saved,
+    Discarded,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum UpdateAction {
+    Wait,
+    Cancel,
+    ExitWithoutInstalling,
+    Install,
 }
 
 impl Closing {
@@ -35,7 +45,16 @@ impl Closing {
         match self {
             Self::Idle => false,
             Self::Waiting(deadline) => now >= deadline,
-            Self::Ready => true,
+            Self::Saved | Self::Discarded => true,
+        }
+    }
+
+    fn update_action(self, now: Instant) -> UpdateAction {
+        match self {
+            Self::Waiting(deadline) if now < deadline => UpdateAction::Wait,
+            Self::Idle | Self::Waiting(_) => UpdateAction::Cancel,
+            Self::Discarded => UpdateAction::ExitWithoutInstalling,
+            Self::Saved => UpdateAction::Install,
         }
     }
 }
@@ -46,8 +65,10 @@ struct Page {
     ready: bool,
     dark: bool,
     english: bool,
-    has_text: bool,
     modal: bool,
+    /// The part the guided tour points at: `history`, `actions`, `reading`, `layout`, `paper`,
+    /// `app` or empty.
+    tour: String,
     pdf_busy: bool,
     docx_busy: bool,
     grades: Vec<(String, String)>,
@@ -88,8 +109,8 @@ impl Page {
             ready: true,
             dark: flag("dark")?,
             english: flag("english")?,
-            has_text: flag("hasText")?,
             modal: flag("modal")?,
+            tour: text("tour")?,
             pdf_busy: flag("pdfBusy")?,
             docx_busy: flag("docxBusy")?,
             grades: text("grades")?
@@ -200,13 +221,13 @@ impl Shared {
         match message {
             "close:saved" | "close:failed" if matches!(self.closing.get(), Closing::Waiting(_)) => {
                 self.closing.set(if message == "close:saved" {
-                    Closing::Ready
+                    Closing::Saved
                 } else {
                     eprintln!("Draft save failed, cancelling close");
                     Closing::Idle
                 })
             }
-            "close:discard" => self.closing.set(Closing::Ready),
+            "close:discard" => self.closing.set(Closing::Discarded),
             _ => match Request::parse(message) {
                 Some(request) => self.requests.borrow_mut().push(request),
                 None => eprintln!("Unknown or unexpected desktop IPC message"),
@@ -232,9 +253,15 @@ struct Desktop {
     panel: Option<bool>,
     was_narrow: bool,
     themed: bool,
+    tour_shown: String,
     choosing: Option<Format>,
     chosen: [Option<PathBuf>; 2],
     saved: [Option<PathBuf>; 2],
+    updater: Updater,
+    /// The answer last scrolled into view.
+    update_shown: State,
+    /// The checked installer to start once the article is saved.
+    installing: Option<PathBuf>,
 }
 
 impl Desktop {
@@ -397,116 +424,83 @@ impl Desktop {
         }
     }
 
-    fn command_bar(
-        &mut self,
-        ui: &mut Ui<'_>,
-        page: &Page,
-        locked: bool,
-        narrow: bool,
-        open: bool,
-    ) {
+    fn command_bar(&mut self, ui: &mut Ui<'_>, page: &Page, locked: bool, open: bool) {
         let tr = |zh: &'static str, en: &'static str| if page.english { en } else { zh };
         let busy = page.pdf_busy || page.docx_busy;
-        let mut script = None;
+        let mut click = None;
         let mut toggle = false;
-        let actions = |ui: &mut Ui<'_>, script: &mut Option<&str>| {
-            if ui
-                .button(tr("新建文章", "New"))
-                .outline()
-                .disabled(locked)
-                .clicked()
-            {
-                *script = Some("document.getElementById('clearBtn').click()");
-            }
-            if ui
-                .button(tr("打印", "Print"))
-                .outline()
-                .disabled(locked)
-                .clicked()
-            {
-                *script = Some("document.getElementById('printBtn').click()");
-            }
-            let word = if page.docx_busy {
-                tr("Word 导出中…", "Exporting…")
-            } else {
-                tr("导出 Word", "Export Word")
-            };
-            if ui.button(word).outline().disabled(locked || busy).clicked() {
-                *script = Some("document.getElementById('docxBtn').click()");
-            }
-            let pdf = if page.pdf_busy {
-                tr("PDF 导出中…", "Exporting…")
-            } else {
-                tr("导出 PDF", "Export PDF")
-            };
-            if ui.button(pdf).primary().disabled(locked || busy).clicked() {
-                *script = Some("document.getElementById('pdfBtn').click()");
-            }
-        };
-        ui.column().w_fill().px(12).py(8).gap(8).children(|ui| {
-            ui.row()
-                .w_fill()
-                .h(36)
-                .items_center()
-                .gap(6)
-                .children(|ui| {
-                    ui.heading(tr("语界精读", "Yujie Reader"));
-                    ui.spacer();
-                    if page.ready
-                        && !page.has_text
-                        && ui
-                            .button(tr("演示", "Demo"))
-                            .ghost()
-                            .disabled(locked)
-                            .clicked()
-                    {
-                        script = Some("document.getElementById('demoBtn').click()");
-                    }
+        ui.row()
+            .w_fill()
+            .h(52)
+            .px(12)
+            .items_center()
+            .gap(6)
+            .children(|ui| {
+                ui.heading(tr("语界精读", "Yujie Reader"));
+                ui.spacer();
+                group(ui, page.tour == "actions", |ui| {
                     if ui
-                        .button(tr("English", "中文"))
-                        .ghost()
+                        .button(tr("新建", "New"))
+                        .outline()
                         .disabled(locked)
                         .clicked()
                     {
-                        script = Some(tr(
-                            "YujieI18n.setLocale('en')",
-                            "YujieI18n.setLocale('zh-Hans')",
-                        ));
+                        click = Some("clearBtn");
                     }
-                    let theme = if page.dark {
-                        tr("浅色", "Light")
-                    } else {
-                        tr("深色", "Dark")
-                    };
-                    if ui.button(theme).ghost().disabled(locked).clicked() {
-                        script = Some("document.getElementById('themeBtn').click()");
-                    }
+                    group(ui, page.tour == "history", |ui| {
+                        if ui
+                            .button(tr("历史", "History"))
+                            .outline()
+                            .disabled(locked)
+                            .clicked()
+                        {
+                            click = Some("historyBtn");
+                        }
+                    });
                     let panel = if open {
                         tr("收起设置", "Hide settings")
                     } else {
                         tr("设置", "Settings")
                     };
-                    toggle = ui.button(panel).ghost().disabled(locked).clicked();
-                    if !narrow {
-                        actions(ui, &mut script);
+                    toggle = ui.button(panel).outline().disabled(locked).clicked();
+                    let export = if busy {
+                        tr("导出中…", "Exporting…")
+                    } else {
+                        tr("导出", "Export")
+                    };
+                    // Opens a menu in the page, because native popups would be behind it.
+                    if ui
+                        .button(export)
+                        .primary()
+                        .disabled(locked || busy)
+                        .clicked()
+                    {
+                        click = Some("exportBtn");
                     }
                 });
-            if narrow {
-                ui.row()
-                    .w_fill()
-                    .h(36)
-                    .items_center()
-                    .gap(6)
-                    .children(|ui| actions(ui, &mut script));
-            }
-        });
+            });
         if toggle {
             self.panel = Some(!open);
             ui.request_repaint();
         }
-        if let Some(script) = script {
-            self.run_script(script);
+        if let Some(id) = click {
+            if self.was_narrow {
+                // The settings cover the page in a narrow window.
+                self.panel = None;
+                ui.request_repaint();
+            }
+            self.click(id);
+            // Arrow keys, Enter and typing now go to what just opened.
+            if let Some(view) = &self.view
+                && let Err(err) = view.focus()
+            {
+                eprintln!("Could not focus the page: {err}");
+            }
         }
+    }
+
+    fn click(&self, id: &str) {
+        self.run_script(&format!("document.getElementById('{id}').click()"));
     }
 
     fn settings(&mut self, ui: &mut Ui<'_>, page: &Page) {
@@ -516,7 +510,7 @@ impl Desktop {
         let fonts_open = &mut self.fonts_open;
         let mut download = false;
 
-        ui.text(tr("阅读", "Reading")).font_semibold();
+        section(ui, tr("阅读", "Reading"), page.tour == "reading");
         choice(
             ui,
             tr("学生年级", "Student grade"),
@@ -543,7 +537,7 @@ impl Desktop {
         }
         ui.separator();
 
-        ui.text(tr("排版", "Layout")).font_semibold();
+        section(ui, tr("排版", "Layout"), page.tour == "layout");
         let presets = options(&[
             ("compact", tr("紧凑排版", "Compact")),
             ("standard", tr("标准精读", "Standard")),
@@ -626,7 +620,7 @@ impl Desktop {
             });
         ui.separator();
 
-        ui.text(tr("纸张", "Paper")).font_semibold();
+        section(ui, tr("纸张", "Paper"), page.tour == "paper");
         let sizes = options(&[
             ("letter", "Letter 8.5 × 11 in"),
             ("a4", "A4 210 × 297 mm"),
@@ -755,6 +749,185 @@ impl Desktop {
             self.edited_at = Some(Instant::now());
             ui.request_repaint_after(ECHO_DELAY);
         }
+        // The tour scrolls to the end for the paper settings, and then for this part.
+        if page.tour != "paper" {
+            self.software(ui, page);
+        }
+    }
+
+    fn software(&mut self, ui: &mut Ui<'_>, page: &Page) {
+        let tr = |zh: &'static str, en: &'static str| if page.english { en } else { zh };
+        ui.separator();
+        section(ui, tr("软件", "App"), page.tour == "app");
+        ui.row().w_fill().gap(6).children(|ui| {
+            if ui.button(tr("English", "中文")).outline().clicked() {
+                self.run_script(tr(
+                    "YujieI18n.setLocale('en')",
+                    "YujieI18n.setLocale('zh-Hans')",
+                ));
+            }
+            let theme = if page.dark {
+                tr("浅色", "Light")
+            } else {
+                tr("深色", "Dark")
+            };
+            if ui.button(theme).outline().clicked() {
+                self.click("themeBtn");
+            }
+            if ui.button(tr("引导", "Guide")).outline().clicked() {
+                self.click("tourBtn");
+            }
+        });
+        ui.text(format_args!(
+            "{} {}",
+            tr("当前版本", "Version"),
+            env!("CARGO_PKG_VERSION")
+        ))
+        .text_sm()
+        .muted();
+        let state = self.updater.state();
+        match &state {
+            State::Idle => {}
+            State::Checking => {
+                ui.text(tr("正在检查…", "Checking…")).text_sm().muted();
+            }
+            State::Latest => {
+                ui.text(tr("已是最新版本。", "You have the latest version."))
+                    .text_sm()
+                    .w_fill();
+            }
+            State::Available(release) => {
+                ui.text(format_args!(
+                    "{} {}（{:.0} MB）",
+                    tr("有新版本", "New version"),
+                    release.version,
+                    release.bytes as f64 / 1e6
+                ))
+                .font_semibold()
+                .w_fill();
+                if ui.button(tr("立即更新", "Update now")).primary().clicked() {
+                    self.updater.download(release.clone());
+                }
+                if !release.notes.is_empty() {
+                    ui.text(&release.notes).text_sm().w_fill();
+                }
+                ui.text(tr(
+                    "更新时软件会保存文章并自动重新打开。文章、历史、设置和模型都会保留，当前文章在“历史”中。",
+                    "The app saves your article and reopens by itself. Articles, history, settings and the model are kept. Your article will be in History.",
+                ))
+                .text_sm()
+                .muted()
+                .w_fill();
+            }
+            State::Downloading(release) => {
+                ui.text(tr(
+                    "正在下载，可以继续编辑…",
+                    "Downloading. You can keep editing…",
+                ))
+                .text_sm()
+                .w_fill();
+                ui.progress(update::progress(release))
+                    .aria_label(tr("更新下载进度", "Update download progress"));
+            }
+            State::Ready(_) => {
+                ui.text(tr("正在保存并更新…", "Saving and updating…"))
+                    .text_sm()
+                    .w_fill();
+            }
+            State::Failed(problem) => {
+                ui.alert(match problem {
+                    Problem::Check => tr(
+                        "暂时无法检查更新。请检查网络，稍后再试，或打开下载页面。",
+                        "Could not check for updates. Check your connection and try again later, or open the download page.",
+                    ),
+                    Problem::Download => tr(
+                        "下载没有完成，或文件不完整。当前版本不受影响。请重试，或打开下载页面。",
+                        "The download did not finish or the file is damaged. This version still works. Try again, or open the download page.",
+                    ),
+                    Problem::NotSaved => tr(
+                        "文章没有保存成功，已取消更新。请先复制文章，再重试。",
+                        "The article could not be saved, so the update was cancelled. Copy your article, then try again.",
+                    ),
+                    Problem::Start => tr(
+                        "无法启动安装程序。当前版本不受影响。请打开下载页面手动安装。",
+                        "Could not start the installer. This version still works. Install from the download page instead.",
+                    ),
+                })
+                .danger();
+                if ui
+                    .button(tr("打开下载页面", "Open the download page"))
+                    .outline()
+                    .clicked()
+                {
+                    let _ = background_command("explorer")
+                        .arg(update::RELEASES_PAGE)
+                        .spawn();
+                }
+            }
+        }
+        if matches!(state, State::Idle | State::Latest | State::Failed(_))
+            && ui
+                .button(tr("检查更新", "Check for updates"))
+                .outline()
+                .clicked()
+        {
+            self.updater.check();
+        }
+        if matches!(
+            self.updater.state(),
+            State::Checking | State::Downloading(_) | State::Ready(_)
+        ) {
+            ui.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+
+    /// Asks the page to save. The answer arrives in [`Shared::receive`].
+    fn request_save(&self) {
+        let (Some(view), Some(wake)) = (&self.view, &self.wake) else {
+            return;
+        };
+        self.shared
+            .closing
+            .set(Closing::Waiting(Instant::now() + CLOSE_TIMEOUT));
+        // A minimized window may not repaint. Wake App::update independently.
+        let wake = wake.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(CLOSE_TIMEOUT);
+            wake.wake();
+        });
+        if let Err(err) = view.evaluate_script("window.flushDraftForClose?.()") {
+            eprintln!("Cannot request draft save: {err}");
+        }
+    }
+
+    /// Starts the installer once the article is saved. Unlike closing the window, an update
+    /// never goes on without that confirmation.
+    fn continue_update(&mut self) {
+        if self.installing.is_none() {
+            return;
+        }
+        let closing = &self.shared.closing;
+        let problem = match closing.get().update_action(Instant::now()) {
+            UpdateAction::Wait => return,
+            UpdateAction::ExitWithoutInstalling => {
+                // Keep Discarded so App::update honors the user's explicit close.
+                self.installing = None;
+                return;
+            }
+            UpdateAction::Cancel => Problem::NotSaved,
+            UpdateAction::Install => {
+                let english = self.shared.page.borrow().english;
+                let setup = self.installing.take().unwrap_or_default();
+                match update::start(&setup, english) {
+                    Ok(()) => return,
+                    Err(error) => eprintln!("Could not start the update: {error}"),
+                }
+                Problem::Start
+            }
+        };
+        self.installing = None;
+        closing.set(Closing::Idle);
+        self.updater.fail(problem);
     }
 }
 
@@ -779,6 +952,35 @@ fn options(items: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 type Edits = Vec<(&'static str, String)>;
+
+/// A heading in the settings, filled while the tour explains that section.
+fn section(ui: &mut Ui<'_>, title: &str, pointed_at: bool) {
+    if !pointed_at {
+        ui.text(title).font_semibold();
+        return;
+    }
+    let theme = ui.theme();
+    ui.row()
+        .w_fill()
+        .px(10)
+        .py(6)
+        .rounded(6)
+        .bg(theme.accent)
+        .text_color(theme.accent_foreground)
+        .children(|ui| {
+            ui.text(title).font_semibold();
+        });
+}
+
+/// Buttons in the command bar, outlined while the tour explains them.
+fn group(ui: &mut Ui<'_>, pointed_at: bool, children: impl FnOnce(&mut Ui<'_>)) {
+    let accent = ui.theme().accent;
+    let mut row = ui.row().items_center().gap(6);
+    if pointed_at {
+        row = row.rounded(6).ring(2, accent);
+    }
+    row.children(children);
+}
 
 fn choice(
     ui: &mut Ui<'_>,
@@ -854,27 +1056,19 @@ fn number(
 
 impl App for Desktop {
     fn close_requested(&mut self, _: Window) -> bool {
-        let (Some(view), Some(wake)) = (&self.view, &self.wake) else {
+        let closing = self.shared.closing.get();
+        if self.view.is_none() {
             return true;
-        };
-        let closing = &self.shared.closing;
-        if !matches!(closing.get(), Closing::Idle) {
-            return closing.get().may_exit(Instant::now());
         }
-        closing.set(Closing::Waiting(Instant::now() + CLOSE_TIMEOUT));
-        // A minimized window may not repaint. Wake App::update independently.
-        let wake = wake.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(CLOSE_TIMEOUT);
-            wake.wake();
-        });
-        if let Err(err) = view.evaluate_script("window.flushDraftForClose?.()") {
-            eprintln!("Cannot request draft save: {err}");
+        if matches!(closing, Closing::Idle) {
+            self.request_save();
+            return false;
         }
-        false
+        self.installing.is_none() && closing.may_exit(Instant::now())
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
+        self.continue_update();
         let closing = self.shared.closing.get();
         if app.windows().is_empty() || closing.may_exit(Instant::now()) {
             if matches!(closing, Closing::Waiting(_)) {
@@ -907,8 +1101,12 @@ impl App for Desktop {
         // The page's own dialogs live inside the WebView, so it must stay visible.
         let closing = !matches!(self.shared.closing.get(), Closing::Idle);
         let locked = page.modal || closing || !page.ready;
-        let open = page.ready && self.panel.unwrap_or(width >= 1000.) && !(narrow && page.modal);
-        let top = if narrow { 97. } else { 53. };
+        // The tour explains the settings beside the page, and lets the user try them.
+        let explained = matches!(&*page.tour, "reading" | "layout" | "paper" | "app");
+        let open = page.ready
+            && (self.panel.unwrap_or(width >= 1000.) || explained)
+            && !(narrow && page.modal);
+        let top = 53.;
         let panel = match (open, narrow) {
             (false, _) => 0.,
             (true, true) => width,
@@ -932,6 +1130,17 @@ impl App for Desktop {
             self.retry_at = None;
         }
         self.handle_requests(ui, page.english);
+        // An open dialog or export is finished first.
+        if !locked
+            && !page.pdf_busy
+            && !page.docx_busy
+            && self.choosing.is_none()
+            && self.installing.is_none()
+            && let State::Ready(setup) = self.updater.state()
+        {
+            self.installing = Some(setup);
+            self.request_save();
+        }
         match self.edited_at {
             Some(at) if now - at < ECHO_DELAY => ui.request_repaint_after(ECHO_DELAY - (now - at)),
             _ => {
@@ -942,7 +1151,7 @@ impl App for Desktop {
 
         ui.column().w_fill().gap(0).children(|ui| {
             ui.column().w_fill().h(top - 1.).children(|ui| {
-                self.command_bar(ui, &page, locked, narrow, open);
+                self.command_bar(ui, &page, locked, open);
             });
             ui.separator();
             if open {
@@ -952,13 +1161,30 @@ impl App for Desktop {
                     .h(height - top)
                     .justify_end()
                     .children(|ui| {
-                        ui.scroll()
+                        let (_, area) = ui
+                            .scroll()
                             .w(panel)
                             .h(height - top)
                             .p(16)
                             .gap(12)
-                            .disabled(locked)
-                            .children(|ui| self.settings(ui, &page));
+                            .disabled(closing || locked && !explained)
+                            .children_with_response(|ui| self.settings(ui, &page));
+                        let answer = self.updater.state();
+                        if self.update_shown != answer {
+                            // The answer appears at the end, often below the visible part.
+                            if !matches!(answer, State::Idle) {
+                                ui.scroll_to_end(&area);
+                            }
+                            self.update_shown = answer;
+                        }
+                        if self.tour_shown != page.tour {
+                            self.tour_shown.clone_from(&page.tour);
+                            match &*page.tour {
+                                "paper" | "app" => ui.scroll_to_end(&area),
+                                "reading" | "layout" => ui.set_scroll_offset(&area, 0),
+                                _ => {}
+                            }
+                        }
                     });
             }
         });
@@ -985,10 +1211,19 @@ pub fn run(url: &str) -> Result<(), String> {
         panel: None,
         was_narrow: false,
         themed: false,
+        tour_shown: String::new(),
         choosing: None,
         chosen: [None, None],
         saved: [None, None],
+        updater: Updater::default(),
+        update_shown: State::Idle,
+        installing: None,
     };
+    std::thread::spawn(|| {
+        // The installer that just updated this program may still be closing.
+        std::thread::sleep(Duration::from_secs(5));
+        update::clean();
+    });
     cpui::run(options, app).map_err(|e| e.to_string())?;
     if shared.failed.get() {
         Err("Unable to attach editor".into())
@@ -1007,8 +1242,60 @@ mod tests {
         let waiting = Closing::Waiting(now + CLOSE_TIMEOUT);
         assert!(!waiting.may_exit(now));
         assert!(waiting.may_exit(now + CLOSE_TIMEOUT));
-        assert!(Closing::Ready.may_exit(now));
+        assert!(Closing::Saved.may_exit(now));
         assert!(!Closing::Idle.may_exit(now + CLOSE_TIMEOUT));
+    }
+
+    #[test]
+    fn discard_exits_without_installing_even_with_a_late_save_reply() {
+        let now = Instant::now();
+        for messages in [
+            &["close:discard"][..],
+            &["close:failed", "close:discard"],
+            &["close:discard", "close:saved"],
+            &["close:saved", "close:discard"],
+        ] {
+            let shared = Shared::default();
+            shared.closing.set(Closing::Waiting(now + CLOSE_TIMEOUT));
+            for message in messages {
+                shared.receive(message);
+            }
+            let closing = shared.closing.get();
+            assert!(closing.may_exit(now));
+            assert_eq!(
+                closing.update_action(now),
+                UpdateAction::ExitWithoutInstalling
+            );
+        }
+    }
+
+    #[test]
+    fn update_requires_a_requested_successful_save() {
+        let now = Instant::now();
+        let shared = Shared::default();
+        shared.receive("close:saved");
+        assert_eq!(
+            shared.closing.get().update_action(now),
+            UpdateAction::Cancel
+        );
+        let waiting = Closing::Waiting(now + CLOSE_TIMEOUT);
+        assert_eq!(waiting.update_action(now), UpdateAction::Wait);
+        assert_eq!(
+            waiting.update_action(now + CLOSE_TIMEOUT),
+            UpdateAction::Cancel
+        );
+        shared.closing.set(waiting);
+        shared.receive("close:failed");
+        assert_eq!(
+            shared.closing.get().update_action(now),
+            UpdateAction::Cancel
+        );
+        shared.closing.set(waiting);
+        shared.receive("close:saved");
+        assert_eq!(
+            shared.closing.get().update_action(now),
+            UpdateAction::Install
+        );
     }
 
     #[test]

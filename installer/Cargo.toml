@@ -1,6 +1,6 @@
 [package]
 name = "yujie-setup"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2024"
 
 # Built twice by tools/build-installer.ps1: without `payload` it is the uninstaller, with it

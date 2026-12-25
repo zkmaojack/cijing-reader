@@ -4495,7 +4495,7 @@ dependencies = [
 
 [[package]]
 name = "yujie-reader"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "cpui",
  "windows 0.62.2",
@@ -4504,7 +4504,7 @@ dependencies = [
 
 [[package]]
 name = "yujie-setup"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "cpui",
  "miniz_oxide",
