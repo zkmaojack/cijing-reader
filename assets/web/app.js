@@ -80,6 +80,8 @@ function syncDesktop() {
     contextGloss: $("#contextGloss").checked,
     contextNote: $("#contextNote").textContent,
     contextAction: $("#contextDownload").hidden ? "" : $("#contextDownload").textContent,
+    speechNote: $("#speechNote").textContent,
+    speechAction: $("#speechDownload").hidden ? "" : $("#speechDownload").textContent,
   };
   DESKTOP_FIELDS.forEach(id => { data[id] = $("#" + id).value; });
   const message = "state:" + JSON.stringify(data);
@@ -809,6 +811,46 @@ function wireContext() {
   document.addEventListener("yujie:localechange", showContextStatus);
 }
 
+// The voice that speaks words without a recording.
+let speechTimer = 0;
+let speechStatus = null;
+
+function showSpeechStatus() {
+  const data = speechStatus;
+  if (!data) return;
+  const notes = {
+    missing: ui("很多单词没有真人录音。下载 AI 语音（约 122 MB，只需一次）后，可以在本机合成英式和美式发音。",
+      "Many words have no recording. Download the AI voice once (about 122 MB) to hear them in UK and US English."),
+    downloading: data.percent >= 100 ? ui("正在校验语音文件…", "Checking the voice files…")
+      : ui(`正在下载 AI 语音 ${data.percent}%，可以继续使用。`, `Downloading the AI voice: ${data.percent}%. You can keep working.`),
+    ready: ui("没有真人录音的单词由本机 AI 语音朗读。", "An AI voice on this computer speaks words without a recording."),
+    failed: ui("AI 语音下载失败。", "The AI voice was not downloaded. ") + (data.error || ""),
+  };
+  $("#speechNote").textContent = notes[data.state] || "";
+  const button = $("#speechDownload");
+  button.hidden = data.state !== "missing" && data.state !== "failed";
+  button.textContent = data.state === "failed" ? ui("重试下载", "Retry download") : ui("下载 AI 语音", "Download AI voice");
+  syncDesktop();
+}
+
+window.watchSpeech = async (action = "check") => {
+  clearTimeout(speechTimer);
+  try {
+    const response = await fetch("/api/speech/" + action, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    speechStatus = await response.json();
+  } catch { return; }
+  showSpeechStatus();
+  if (speechStatus.state === "downloading") speechTimer = setTimeout(window.watchSpeech, 800);
+};
+
+function wireSpeech() {
+  $("#speechDownload").onclick = () => window.watchSpeech("download");
+  document.addEventListener("yujie:localechange", showSpeechStatus);
+  window.watchSpeech();
+}
+
 function suggestedFilename(format) {
   const first = $("#article").value.split("\n").find(line => line.trim() && line.trim() !== "[[分页]]") || "";
   const name = ($("#title").value.trim() || first.trim())
@@ -1232,6 +1274,7 @@ async function boot() {
   restorePreviewZoom();
   wireEvents();
   wireContext();
+  wireSpeech();
   if (!window.CijingEditorTools) {
     throw new Error("编辑工具加载失败");
   }

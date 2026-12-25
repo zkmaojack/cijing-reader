@@ -180,6 +180,16 @@ struct Inner {
     changed: Condvar,
 }
 
+/// Where models may be, in the order of preference.
+pub fn model_folders() -> Vec<PathBuf> {
+    // Beside the program first, so copying the folder to another computer brings it along.
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("ai")));
+    let data = data_dir().map(|dir| dir.join("ai"));
+    beside.into_iter().chain(data).collect()
+}
+
 #[derive(Clone)]
 pub struct LocalAi(Arc<Inner>);
 
@@ -191,15 +201,7 @@ thread_local! {
 
 impl LocalAi {
     pub fn load() -> Self {
-        let mut folders = Vec::new();
-        // Beside the program first, so copying the folder to another computer brings it along.
-        if let Some(dir) = std::env::current_exe()
-            .ok()
-            .and_then(|exe| Some(exe.parent()?.join("ai")))
-        {
-            folders.push(dir);
-        }
-        folders.extend(data_dir().map(|dir| dir.join("ai")));
+        let folders = model_folders();
         let cache_file = data_dir().map(|dir| dir.join(CACHE_FILE));
         trim_cache(cache_file.as_deref());
         let glosses = cache_file

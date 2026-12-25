@@ -1,4 +1,4 @@
-// 安装程序测试：安装、停止和继续下载、带入旧草稿、单窗口、运行中更新、卸载。会短暂弹出窗口并真实下载模型（约 1.4 GB）。
+// 安装程序测试：安装、停止和继续下载、带入旧草稿、单窗口、运行中更新、卸载。会短暂弹出窗口并真实下载模型（约 1.5 GB）。
 // 用法：node tests/installer/run.mjs [--setup <安装包>] [--drafts <旧的 *.exe.WebView2 文件夹>] [--no-download]
 // 快捷方式写入测试文件夹，注册表项使用单独的名称，不影响已安装的软件。
 import fs from "node:fs";
@@ -43,10 +43,11 @@ try {
   await press(c.pid, "安装");
   if (download) {
     await waitFor(c.pid, /正在下载模型/); await sleep(9000); const seen = await names(c.pid); await ui(c.pid, "shot", { Path: path.join(work, "3-download.png") });
-    check("显示下载进度", seen.some(n => /GB \/ 1\.4 GB/.test(n)), seen);
+    check("显示下载进度", seen.some(n => /GB \/ 1\.5 GB/.test(n)), seen);
     await press(c.pid, "停止下载"); await waitFor(c.pid, /^重试$/); const part = path.join(app, "ai/Hy-MT3-1.8B-Q4_K_M.gguf.part"), had = fs.existsSync(part) ? fs.statSync(part).size : 0;
     check("可以停止下载", had > 0, had); await press(c.pid, "重试"); const t = Date.now(); await waitFor(c.pid, /^安装完成$/, 600); console.log("继续下载用时", Math.round((Date.now() - t) / 1000), "s，之前已有", Math.round(had / 1e6), "MB");
     check("模型和许可已就位", fs.statSync(path.join(app, "ai/Hy-MT3-1.8B-Q4_K_M.gguf")).size === 1348432160 && fs.existsSync(path.join(app, "ai/llama/llama-server.exe")) && fs.existsSync(path.join(app, "ai/HY-MT-LICENSE.txt")), fs.readdirSync(path.join(app, "ai")));
+    check("AI 语音和许可已就位", fs.statSync(path.join(app, "ai/kokoro-v1.0-int8.onnx")).size === 114202993 && ["onnxruntime.dll", "KOKORO-LICENSE.txt", "SPEECH-NOTICE.txt"].every(f => fs.existsSync(path.join(app, "ai", f))), fs.readdirSync(path.join(app, "ai")));
   } else await waitFor(c.pid, /^安装完成$/);
   await ui(c.pid, "shot", { Path: path.join(work, "4-done.png") }); await press(c.pid, "关闭"); check("安装程序正常退出", await ended(c) === 0);
   const hash = f => createHash("sha256").update(fs.readFileSync(f)).digest("hex"), reader = path.join(app, "yujie-reader.exe");

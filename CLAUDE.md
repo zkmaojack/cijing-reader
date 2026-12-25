@@ -20,6 +20,14 @@ Codex 复核发现的两处风险由 Claude 修复：
 3. 发布 2.0.2 时，从真实的 GitHub Release 验证一次 2.0.1 的更新按钮。
 4. 用户的软件装在仓库中的 2.0.1/ 文件夹，不要删除、提交或当作测试目录。
 
+用户已选定本机 AI 语音（2026-12-25），由 Claude 接入，尚未发布：
+
+- 真人录音优先，没有录音时才合成，按钮写明“合成语音”。英式用 bf_emma，美式用 af_heart，不得互相代替。拿不准读音的词不播放。
+- src/speech.rs：读音先查 assets/data/speech.tsv，再按词尾规则推出，美式还可用 CMUdict。模型在另一个进程中运行（同一个 exe 加 --speech-worker），通过 ONNX Runtime 的 C 接口调用，空闲 90 秒退出。声音只留在内存，不写磁盘。不使用 espeak-ng（GPL）。
+- src/models.rs 的 install_speech：下载约 122 MB 到 ai 文件夹，与释义模型分开。更换模型时用 tools/build-speech-data.py 重新生成 speech.tsv 和 speech-voices.bin。
+- 接口：POST /api/speech（返回 WAV）、/api/speech/check、/api/speech/download。网页都用 fetch 调用，以后可以统一加令牌。
+- 测试：node tests/preview-pan/desktop/speech.mjs（19 项，加 --idle 为 21 项，--only download 为 7 项）。
+
 - 顶栏只有新建、历史、设置、导出，不要再加按钮。导出菜单是网页的 #exportMenu，因为原生菜单会被 WebView 盖住，它打开时不算 modal。语言、深浅色、引导和更新在设置面板的“软件”一栏。
 - assets/web/history.js：历史的保存、列表、搜索和标题。每条记录的 doc 标明属于哪篇文章，粘贴了差别很大的正文会另算一篇。保留 30 篇、每篇 5 个版本、总长 250 万字符，没有 doc 的旧记录不受 5 个版本的限制。没有改动过的示例不保存。
 - 标题、主题词和译文存在 localStorage 的 yujie-history-notes-v1，删除文章时一起删除，/api/article-info/forget 同时清理释义缓存中的句子。清空全部历史还会删除旧标注备份。关闭历史前可以撤销。
@@ -58,9 +66,9 @@ Codex 复核发现的两处风险由 Claude 修复：
 
 验证命令（先设置 $env:CARGO_TARGET_DIR="$PWD/target/claude-ui"）：
 
-1. cargo fmt --all -- --check，cargo test --offline（44 项）
+1. cargo fmt --all -- --check，cargo test --offline（48 项）
 2. powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1，输出在 target/claude-ui/dist
-3. node tests/installer/run.mjs（22 项，含真实下载约 1.4 GB，不要与其他窗口测试同时运行，草稿与端口绑定）
+3. node tests/installer/run.mjs（22 项，含真实下载约 1.5 GB，不要与其他窗口测试同时运行，草稿与端口绑定）
 4. node tests/preview-pan/run.mjs --label v2 --exe target/claude-ui/release/yujie-reader.exe（边界 120，交互与一致性 186）
 5. node tests/preview-pan/ui-audit.mjs（1392 个界面状态），node tests/preview-pan/desktop/run.mjs（54 项），node tests/preview-pan/desktop/tour.mjs（引导和空白启动，13 项）
 6. node tests/gloss/run.mjs --ai，node tests/preview-pan/desktop/context.mjs --download（18 项）。需要 target/local-ai/ai 中有模型和 llama 文件夹，可从已安装的 ai 文件夹复制。

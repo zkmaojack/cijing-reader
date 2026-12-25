@@ -34,12 +34,43 @@ const RUNTIME: Part<'static> = Part {
     sha256: "5c2bda405827d5008c9ad68ef8bedfe6f562dd5f79974b495f0dbd98ff09da2b",
     bytes: 27_791_979,
 };
+/// Speaks single words. Unmodified files of Kokoro v1.0 and ONNX Runtime.
+const SPEECH_MODEL: Part<'static> = Part {
+    urls: &[
+        "https://hf-mirror.com/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/main/model.int8.onnx",
+        "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/main/model.int8.onnx",
+    ],
+    file: "kokoro-v1.0-int8.onnx",
+    sha256: "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e",
+    bytes: 114_202_993,
+};
+/// Only `onnxruntime.dll` is taken from this archive.
+const SPEECH_RUNTIME: Part<'static> = Part {
+    urls: &[
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-no-tts-lib.tar.bz2",
+    ],
+    file: "onnxruntime.tar.bz2",
+    sha256: "a1253e665c4f236119c443c8932a8acfca32a546c78c05962d483c9a0eae21b7",
+    bytes: 7_536_080,
+};
+const SPEECH_LIBRARY: &str = "onnxruntime.dll";
+pub const SPEECH_BYTES: u64 = SPEECH_MODEL.bytes + SPEECH_RUNTIME.bytes;
 const RUNTIME_FOLDER: &str = "llama";
 pub const DOWNLOAD_BYTES: u64 = MODEL.bytes + RUNTIME.bytes;
 
 const LICENSE: &str = include_str!("../licenses/hy-mt/LICENSE.txt");
 const NOTICE: &str = include_str!("../licenses/hy-mt/NOTICE.txt");
 const LICENSE_FILES: [(&str, &str); 2] = [("HY-MT-LICENSE.txt", LICENSE), ("NOTICE.txt", NOTICE)];
+const SPEECH_LICENSE_FILES: [(&str, &str); 2] = [
+    (
+        "KOKORO-LICENSE.txt",
+        include_str!("../licenses/kokoro/LICENSE.txt"),
+    ),
+    (
+        "SPEECH-NOTICE.txt",
+        include_str!("../licenses/kokoro/NOTICE.txt"),
+    ),
+];
 
 pub fn data_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("YUJIE_DATA_DIR") {
@@ -72,20 +103,42 @@ pub fn installed(folder: &Path) -> bool {
     size(&model_path(folder)) == MODEL.bytes && server_path(folder).is_file()
 }
 
+fn part_downloaded(folder: &Path, part: &Part) -> u64 {
+    let partial = folder.join(format!("{}.part", part.file));
+    size(&folder.join(part.file))
+        .max(size(&partial))
+        .min(part.bytes)
+}
+
 /// Bytes already in `folder`, out of [`DOWNLOAD_BYTES`].
 pub fn downloaded(folder: &Path) -> u64 {
-    let part = |part: &Part| {
-        let partial = folder.join(format!("{}.part", part.file));
-        size(&folder.join(part.file))
-            .max(size(&partial))
-            .min(part.bytes)
-    };
-    let unpacked = server_path(folder).is_file();
-    part(&MODEL)
-        + if unpacked {
+    part_downloaded(folder, &MODEL)
+        + if server_path(folder).is_file() {
             RUNTIME.bytes
         } else {
-            part(&RUNTIME)
+            part_downloaded(folder, &RUNTIME)
+        }
+}
+
+pub fn speech_model_path(folder: &Path) -> PathBuf {
+    folder.join(SPEECH_MODEL.file)
+}
+
+pub fn speech_runtime_path(folder: &Path) -> PathBuf {
+    folder.join(SPEECH_LIBRARY)
+}
+
+pub fn speech_installed(folder: &Path) -> bool {
+    size(&speech_model_path(folder)) == SPEECH_MODEL.bytes && speech_runtime_path(folder).is_file()
+}
+
+/// Bytes already in `folder`, out of [`SPEECH_BYTES`].
+pub fn speech_downloaded(folder: &Path) -> u64 {
+    part_downloaded(folder, &SPEECH_MODEL)
+        + if speech_runtime_path(folder).is_file() {
+            SPEECH_RUNTIME.bytes
+        } else {
+            part_downloaded(folder, &SPEECH_RUNTIME)
         }
 }
 
@@ -123,17 +176,46 @@ pub fn install(folder: &Path, cancel: &AtomicBool) -> Result<(), String> {
     fetch(folder, &MODEL, cancel).map(|_| ())
 }
 
-/// Removes everything [`install`] wrote. Other files in the folder stay.
+/// Downloads what is missing for spoken words into `folder`.
+pub fn install_speech(folder: &Path, cancel: &AtomicBool) -> Result<(), String> {
+    let text = |err: std::io::Error| err.to_string();
+    fs::create_dir_all(folder).map_err(text)?;
+    for (name, content) in SPEECH_LICENSE_FILES {
+        fs::write(folder.join(name), content).map_err(text)?;
+    }
+    if !speech_runtime_path(folder).is_file() {
+        let archive = fetch(folder, &SPEECH_RUNTIME, cancel)?;
+        let unpacking = folder.join("speech.part");
+        fs::create_dir_all(&unpacking).map_err(text)?;
+        run(
+            background_command(system_tool("tar.exe"))
+                .arg("-xf")
+                .arg(&archive)
+                .args(["--strip-components", "2", "-C"])
+                .arg(&unpacking)
+                .arg(format!("*/{SPEECH_LIBRARY}")),
+            cancel,
+        )
+        .map_err(|_| "运行程序解压失败".to_string())?;
+        fs::rename(unpacking.join(SPEECH_LIBRARY), speech_runtime_path(folder)).map_err(text)?;
+        let _ = fs::remove_dir_all(unpacking);
+        let _ = fs::remove_file(archive);
+    }
+    fetch(folder, &SPEECH_MODEL, cancel).map(|_| ())
+}
+
+/// Removes everything [`install`] and [`install_speech`] wrote. Other files in the folder stay.
 #[allow(dead_code)]
 pub fn remove(folder: &Path) {
-    for part in [&MODEL, &RUNTIME] {
+    for part in [&MODEL, &RUNTIME, &SPEECH_MODEL, &SPEECH_RUNTIME] {
         let _ = fs::remove_file(folder.join(part.file));
         let _ = fs::remove_file(folder.join(format!("{}.part", part.file)));
     }
-    for name in [RUNTIME_FOLDER, "llama.part"] {
+    let _ = fs::remove_file(folder.join(SPEECH_LIBRARY));
+    for name in [RUNTIME_FOLDER, "llama.part", "speech.part"] {
         let _ = fs::remove_dir_all(folder.join(name));
     }
-    for (name, _) in LICENSE_FILES {
+    for (name, _) in LICENSE_FILES.into_iter().chain(SPEECH_LICENSE_FILES) {
         let _ = fs::remove_file(folder.join(name));
     }
     let _ = fs::remove_dir(folder);

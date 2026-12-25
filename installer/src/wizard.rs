@@ -100,6 +100,12 @@ pub fn run() -> Result<(), String> {
     cpui::run(options(title, 640, 600), app).map_err(|err| err.to_string())
 }
 
+const ALL_MODELS: u64 = models::DOWNLOAD_BYTES + models::SPEECH_BYTES;
+
+fn downloaded(ai: &Path) -> u64 {
+    models::downloaded(ai) + models::speech_downloaded(ai)
+}
+
 fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
 }
@@ -197,7 +203,7 @@ impl Wizard {
         let folder = PathBuf::from(&self.folder);
         let ai = folder.join("ai");
         let missing = if self.model {
-            models::DOWNLOAD_BYTES - models::downloaded(&ai)
+            ALL_MODELS - downloaded(&ai)
         } else {
             0
         };
@@ -231,6 +237,7 @@ impl Wizard {
                 waker.wake();
                 if model {
                     models::install(&ai, &shared.cancel)
+                        .and_then(|()| models::install_speech(&ai, &shared.cancel))
                 } else {
                     Ok(())
                 }
@@ -305,21 +312,25 @@ impl Wizard {
         ui.text(self.tr("本地 AI 模型", "Local AI model"))
             .font_semibold();
         ui.text(self.tr(
-            "模型按句子意思选择中文释义，免费，在本机运行，文章不会上传。",
-            "The model chooses definitions that fit each sentence. It is free and runs on this computer. Articles are not uploaded.",
+            "模型按句子意思选择中文释义，并朗读没有录音的单词。免费，在本机运行，文章不会上传。",
+            "The models choose definitions that fit each sentence and speak words without a recording. They are free and run on this computer. Articles are not uploaded.",
         ))
         .text_sm()
         .muted()
         .w_fill();
-        let installed = models::installed(&Path::new(&self.folder).join("ai"));
-        let size = gigabytes(models::DOWNLOAD_BYTES);
+        let ai = Path::new(&self.folder).join("ai");
+        let installed = models::installed(&ai) && models::speech_installed(&ai);
+        let size = gigabytes(ALL_MODELS);
         let label = if installed {
-            self.tr("Hy-MT3-1.8B（已安装）", "Hy-MT3-1.8B (installed)")
-                .to_string()
+            self.tr(
+                "释义模型和 AI 语音（已安装）",
+                "Definitions and AI voice (installed)",
+            )
+            .to_string()
         } else if self.english {
-            format!("Hy-MT3-1.8B, {size} download (recommended)")
+            format!("Definitions and AI voice, {size} download (recommended)")
         } else {
-            format!("Hy-MT3-1.8B，下载 {size}（推荐）")
+            format!("释义模型和 AI 语音，下载 {size}（推荐）")
         };
         ui.radio(&mut self.model, true, label);
         ui.row().pl(26).w_fill().children(|ui| {
@@ -343,8 +354,8 @@ impl Wizard {
             .warning();
         }
         ui.text(self.tr(
-            "模型由腾讯混元提供，Apache 2.0 许可。本软件与腾讯没有从属关系。",
-            "The model is by Tencent Hunyuan under Apache 2.0. This app is not affiliated with Tencent.",
+            "释义模型 Hy-MT3-1.8B 由腾讯混元提供，语音模型为 Kokoro-82M，均为 Apache 2.0 许可。本软件与它们没有从属关系。",
+            "Hy-MT3-1.8B is by Tencent Hunyuan and the voice is Kokoro-82M, both under Apache 2.0. This app is not affiliated with either.",
         ))
         .text_sm()
         .muted()
@@ -381,7 +392,7 @@ impl Wizard {
         ui.text(title).font_semibold();
         if self.model && program_ready {
             let ai = Path::new(&self.folder).join("ai");
-            let (done, total) = (models::downloaded(&ai), models::DOWNLOAD_BYTES);
+            let (done, total) = (downloaded(&ai), ALL_MODELS);
             ui.progress(done as f64 / total as f64)
                 .aria_label(self.tr("下载进度", "Download progress"));
             let note = if done >= total {

@@ -136,6 +136,8 @@ async function sizes(lang) {
   await a.js('$("#demoBtn").click();true'); if (lang !== "中文") { await press(a, "深色"); await press(a, "English"); }
     for (const [w, h] of [[1440, 900], [1260, 820], [1000, 760], [820, 700], [765, 700], [740, 800], [460, 520]]) await step(`窗口 ${w}`, async () => {
       const dpi = (await a.ui()).dpi / 96, l = await a.ui("size", { W: Math.round(w * dpi), H: Math.round(h * dpi), Path: resolve(out, `window-${lang === "中文" ? "zh" : "en"}-${w}.png`) });
+      // 设置面板滚动后，跨过顶栏下边缘的项目有一部分被挡住，不算重叠。顶栏按钮若越过这条线，下面的数量检查会失败。
+      l.items = l.items.filter(x => !(x.x >= l.web[2] - 1 && x.y < l.web[1] && x.y + x.h > l.web[1]));
       const right = l.left + l.client[0] + 16, top = l.items.filter(x => x.type === "Button" && x.y < l.web[1]), bad = [];
       for (const x of l.items) if (x.x + x.w > right) bad.push("出界 " + x.name);
       for (const x of l.items.filter(x => x.type !== "Text")) for (const y of l.items.filter(y => y.type !== "Text"))

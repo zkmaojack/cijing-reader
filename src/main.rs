@@ -85,12 +85,14 @@ mod gloss;
 mod local_ai;
 mod models;
 mod profile;
+mod speech;
 #[cfg(windows)]
 mod update;
 use models::background_command;
 
 struct AppState {
     local_ai: local_ai::LocalAi,
+    speech: speech::Speech,
     glosser: gloss::Glosser,
     profiles: Vec<GradeProfile>,
     known_words: HashMap<String, HashSet<String>>,
@@ -150,6 +152,7 @@ impl AppState {
 
         Ok(Self {
             local_ai: local_ai::LocalAi::load(),
+            speech: speech::Speech::new(local_ai::model_folders()),
             glosser: gloss::Glosser::load(),
             profiles,
             known_words,
@@ -2715,6 +2718,34 @@ fn handle_dictionary(state: &AppState, body: &str) -> (u16, String) {
     }
 }
 
+/// Whether a word can be spoken in each accent. Also gets the model ready for it.
+fn handle_speech_check(state: &AppState, body: &str) -> String {
+    let word = json_string(body, "word").unwrap_or_default();
+    let can = |british| {
+        !word.is_empty() && speech::sounds(&word, british, &state.pronunciations).is_some()
+    };
+    let (uk, us) = (can(true), can(false));
+    if (uk || us) && json_bool(body, "warm") == Some(true) {
+        state.speech.warm();
+    }
+    format!(
+        "{{\"ok\":true,{},\"uk\":{uk},\"us\":{us}}}",
+        state.speech.status_json()
+    )
+}
+
+fn handle_speech(state: &AppState, body: &str) -> Result<Vec<u8>, String> {
+    let word = json_string(body, "word").unwrap_or_default();
+    let british = match json_string(body, "accent").as_deref() {
+        Some("uk") => true,
+        Some("us") => false,
+        _ => return Err("unknown accent".to_string()),
+    };
+    let sounds =
+        speech::sounds(&word, british, &state.pronunciations).ok_or("没有这个词的可靠读音")?;
+    state.speech.say(&word, british, &sounds)
+}
+
 fn handle_preview(state: &AppState, body: &str) -> (u16, String) {
     let article = json_string(body, "article").unwrap_or_default();
     let title = json_string(body, "title").unwrap_or_default();
@@ -3875,7 +3906,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>) {
         _ => "Internal Server Error",
     };
     let mut response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' https://api.dictionaryapi.dev https://freedictionaryapi.com https://commons.wikimedia.org; media-src https://api.dictionaryapi.dev https://upload.wikimedia.org; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' https://api.dictionaryapi.dev https://freedictionaryapi.com https://commons.wikimedia.org; media-src blob: https://api.dictionaryapi.dev https://upload.wikimedia.org; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
         body_bytes.len()
     );
     for header in extra_headers {
@@ -3996,6 +4027,15 @@ fn route_request(
             state.local_ai.download();
             json(200, state.local_ai.status_json())
         }
+        ("POST", "/api/speech/check") => json(200, handle_speech_check(state, body)),
+        ("POST", "/api/speech/download") => {
+            state.speech.download();
+            json(200, handle_speech_check(state, body))
+        }
+        ("POST", "/api/speech") => match handle_speech(state, body) {
+            Ok(sound) => (200, "audio/wav", sound, Vec::new()),
+            Err(error) => json(500, format!("{{\"error\":\"{}\"}}", json_escape(&error))),
+        },
         ("POST", "/api/article-info") => {
             let (status, payload) = handle_article_info(state, body);
             json(status, payload)
@@ -4204,6 +4244,13 @@ mod desktop;
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
+
+    #[cfg(windows)]
+    if let [_, command, folder] = args.as_slice()
+        && command == speech::WORKER
+    {
+        return speech::run_worker(folder.as_ref());
+    }
 
     #[cfg(target_os = "windows")]
     windows_gui::enable_high_dpi();

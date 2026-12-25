@@ -89,6 +89,18 @@ Windows 主窗口及原生操作栏使用 [CPUI 0.4.3](https://github.com/DEEIX-
 - 许可：Apache License 2.0，全文见 `licenses/hy-mt/LICENSE.txt`，下载模型时会一并保存在 `ai` 文件夹。
 - 声明：见 `licenses/hy-mt/NOTICE.txt`。语界精读与腾讯没有从属、赞助或认可关系。
 
+## Kokoro-82M 和 misaki 词表
+
+- 用途：在本机合成没有真人录音的单词发音。模型由用户选择下载。程序内含两种声音（af_heart、bf_emma）和英美读音词表，仅截取所需部分并转换格式。
+- 来源：https://huggingface.co/hexgrad/Kokoro-82M 、https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0 和 https://github.com/hexgrad/misaki
+- 许可：Apache License 2.0，全文见 `licenses/kokoro/LICENSE.txt`，说明见 `licenses/kokoro/NOTICE.txt`，下载时会一并保存在 `ai` 文件夹。
+
+## ONNX Runtime（可选下载）
+
+- 用途：在本机 CPU 上运行上述语音模型。只从 sherpa-onnx v1.13.8 的发布包中取出未修改的 onnxruntime.dll，不包含 espeak-ng。
+- 来源：https://github.com/microsoft/onnxruntime 和 https://github.com/k2-fsa/sherpa-onnx
+- 许可：MIT License，全文见 `licenses/kokoro/NOTICE.txt`
+
 ## llama.cpp（可选下载）
 
 - 用途：在本机 CPU 上运行上述模型，与模型一起下载。
