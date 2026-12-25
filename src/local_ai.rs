@@ -290,19 +290,24 @@ impl LocalAi {
         }
     }
 
-    /// Forgets a deleted article, or all of them: its saved definitions, which hold its
-    /// sentences, its waiting jobs, and the answer the model is working on. Sentences that also
-    /// stand in `keep`, the open article, stay. The lock is held until the file is written, so
-    /// that no answer can slip in between.
-    pub fn forget(&self, article: Option<&str>, keep: &str) {
+    /// Forgets everything that does not stand in `keep`, the text of every article that is
+    /// left: saved definitions, which hold sentences, waiting jobs, and the answer the model is
+    /// working on. Comparing with what is left also finds sentences that were rewritten before
+    /// any version of them was saved. The lock is held until the file is written, so that no
+    /// answer can slip in between.
+    pub fn forget_except(&self, keep: &str) {
         let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let (article, keep) = (article.map(plain), plain(keep));
+        let keep = plain(keep);
+        // Every word of a sentence is saved with the whole sentence, so remember each result.
+        let known = RefCell::new(HashMap::new());
         let gone = |text: &str| {
             let text = plain(text);
-            article
-                .as_ref()
-                .is_none_or(|article| article.contains(&text))
-                && !keep.contains(&text)
+            if let Some(gone) = known.borrow().get(&text) {
+                return *gone;
+            }
+            let gone = !keep.contains(&text);
+            known.borrow_mut().insert(text, gone);
+            gone
         };
         let mut work = self.0.lock();
         work.glosses.retain(|(sentence, _), _| !gone(sentence));
@@ -867,12 +872,10 @@ mod tests {
             }),
             changed: Condvar::new(),
         }));
-        ai.forget(Some("Title\nA bank here. More."), "");
+        ai.forget_except("Title\nThe  sea. More.");
         assert_eq!(fs::read_to_string(&path).unwrap(), "sea\t海\tThe sea.\n");
         assert_eq!(ai.0.lock().glosses.len(), 1);
-        ai.forget(None, "The open article. The sea.");
-        assert_eq!(ai.0.lock().glosses.len(), 1);
-        ai.forget(None, "");
+        ai.forget_except("");
         assert_eq!(fs::read_to_string(&path).unwrap(), "");
         assert!(ai.0.lock().glosses.is_empty());
         let _ = fs::remove_file(path);
@@ -921,7 +924,7 @@ mod tests {
             work.end();
             assert!(matches!(work.begin(), Some(Job::Define(found)) if found == target(gone)));
         }
-        ai.forget(Some(gone), stays);
+        ai.forget_except(stays);
         assert_eq!(answers[0].try_recv(), Ok(Err("forgotten")));
         assert!(!ai.0.store(target(gone), "岸".into()));
         assert!(ai.0.lock().glosses.is_empty() && !path.exists());
@@ -932,7 +935,7 @@ mod tests {
         let Some(Job::Answer(title)) = ai.0.lock().begin() else {
             panic!("the title of the other article is still wanted");
         };
-        ai.forget(Some(stays), "");
+        ai.forget_except("");
         ai.0.deliver(&title, Ok("大海".into()));
         assert_eq!(answers[1].try_recv(), Ok(Err("forgotten")));
         assert!(ai.0.lock().begin().is_none());
@@ -969,7 +972,7 @@ mod tests {
             }
         });
         wait.recv().unwrap();
-        ai.forget(Some(&gone.join(" ")), "");
+        ai.forget_except(&stays.join(" "));
         writer.join().unwrap();
         let saved = parse_cache(&fs::read_to_string(&path).unwrap());
         let work = ai.0.lock();

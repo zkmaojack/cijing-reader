@@ -4001,10 +4001,11 @@ fn route_request(
             json(status, payload)
         }
         ("POST", "/api/article-info/forget") => {
-            let all = json_bool(body, "all") == Some(true);
-            let article = json_string(body, "text").unwrap_or_default();
-            let keep = json_string(body, "keep").unwrap_or_default();
-            state.local_ai.forget((!all).then_some(&article), &keep);
+            // Without the text to keep, a broken request would forget everything.
+            let Some(keep) = json_string(body, "keep") else {
+                return json(400, "{\"ok\":false}".to_string());
+            };
+            state.local_ai.forget_except(&keep);
             json(200, "{\"ok\":true}".to_string())
         }
         ("POST", "/api/builtin-translate") => {

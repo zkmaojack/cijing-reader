@@ -11,12 +11,12 @@ Codex 在 dcbf063 后将 src/desktop.rs 的关闭状态拆成 Saved 和 Discarde
 Codex 复核发现的两处风险由 Claude 修复：
 
 - history.js 的 capture：自动版本只有在旧内容几乎都还在时才合并（contains），无关短文另起一行（unrelated）。版本超过 5 个时先去掉自动版本，留下“替换前”。相同内容再次保存为“替换前”时会改掉原来的自动标记。只有尚未保存过的新文章与某一行的最新版本完全相同，才并入那一行。编辑框中选中八成以上正文后粘贴、输入或删除，都会先存一个版本。
-- local_ai.rs 的 forget：在同一把锁内清理内存、文件、排队的释义和标题任务，并作废正在推理的结果。网页同时传来正在编辑的文章（keep），其中的句子不删。只清理历史中保存过的文字，编辑过程中写过又改掉、没有存成版本的句子要到“清空全部历史”时才清掉。
+- local_ai.rs 的 forget_except（2.0.2 起代替 forget）：网页传来剩下的全部文章（keep，含正在编辑的），其中没有的句子一律清掉，所以没有存成版本的旧句子也会删除。在同一把锁内清理内存、文件、排队的释义和标题任务，并作废正在推理的结果。历史如果改存别处，history.js 的 forgetSentences 仍须传入全部剩下的文章，漏传的文章要重新生成释义。
 
-接下来（2.0.2，动手前请先和用户确认）：
+接下来（2.0.2）。官网由用户自己更新，不要改 website/ 和 zkmaojack.github.io：
 
-1. 文章不再依赖端口。草稿和历史存在 localStorage，与 127.0.0.1:8765 绑定，端口被其他程序占用时看不到文章。
-2. 清理没有存成历史版本的释义缓存句子，见下面 forget 的限制。
+1. 文章不再依赖端口（Codex 负责，先把方案给用户确认）。草稿和历史存在 localStorage，与 127.0.0.1:8765 绑定，端口被其他程序占用时看不到文章。
+2. 清理没有存成历史版本的释义缓存句子。Claude 已在本地完成，请 Codex 复核，见下面 forget_except。
 3. 发布 2.0.2 时，从真实的 GitHub Release 验证一次 2.0.1 的更新按钮。
 4. 用户的软件装在仓库中的 2.0.1/ 文件夹，不要删除、提交或当作测试目录。
 
@@ -31,7 +31,7 @@ Codex 复核发现的两处风险由 Claude 修复：
 - 安装程序 --update <文件夹>：等旧程序退出，覆盖原位置后自动打开，不重新下载模型，不补建已删除的桌面快捷方式。没有 uninstall.exe 的免安装副本会打开普通安装界面。
 - 发布新版本时必须上传上述文件名的安装包，标签为 v<版本>，否则旧版收不到更新。更新时同步修改 README 开头的版本号和链接。
 
-新增测试：node tests/preview-pan/desktop/history.mjs --ai（38 项，用真实模型，约一分半，不加 --ai 为 32 项），node tests/tour-recovery.mjs（5 项），node tests/installer/update.mjs（18 项，用本机服务器代替 GitHub）。窗口测试请串行运行。
+新增测试：node tests/preview-pan/desktop/history.mjs --ai（40 项，用真实模型，约一分半，不加 --ai 为 32 项），node tests/tour-recovery.mjs（5 项），node tests/installer/update.mjs（18 项，用本机服务器代替 GitHub）。窗口测试请串行运行。
 
 由 Claude 完成。以下内容与本文其他段落冲突时，以本节为准。旧版本的程序、源码备份和交付记录已清理，需要时查 git 历史。
 

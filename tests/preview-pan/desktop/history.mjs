@@ -184,9 +184,28 @@ try {
     for (let n = 0; n < 200 && lines().filter(about).length < 2; n++) await sleep(100);
     const before = lines().filter(about).length;
     // 不经过新的预览请求，直接删除，这样队列里还有这篇文章的词。
-    const busy = await a.js(`fetch("/api/article-info/forget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:${JSON.stringify(story)},keep:""})}).then(()=>fetch("/api/context")).then(r=>r.json())`);
+    const busy = await a.js(`fetch("/api/article-info/forget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keep:""})}).then(()=>fetch("/api/context")).then(r=>r.json())`);
     await sleep(100); const after = lines().filter(about).length;
     check("模型正在处理时删除，排队的词和已存的句子都清掉", before >= 2 && busy.remaining === 0 && after === 0, { before, busy, after });
+
+    // 写过又改掉、没有存成版本的句子，删除文章时也要清掉。其他文章和正在编辑的文章不用重新翻译。
+    const wait = async (what, test) => { for (let n = 0; n < 300; n++) { if (test()) return; await sleep(100); } throw Error("没有等到 " + what); };
+    const idle = () => a.until('contextStatus?.state==="ready"&&contextStatus.remaining===0&&state.previewState==="ready"', "释义完成");
+    const has = words => lines().filter(line => line.includes(words)).length;
+    const fresh = () => a.js('state.editorTools.newArticle();true');
+    const write = async (title, body, words) => { await type(a, title, body); await wait(words, () => has(words)); await idle(); };
+    await fresh(); await write("Harbour Life", "“Fishermen repair their torn nets,” she said.  Dr. Brown visits the crowded harbour at 5.30 p.m. every week.\n[[分页]]\nWooden boats drift slowly towards the lighthouse.", "Wooden boats");
+    await a.js('state.editorTools.captureHistory("清空前");true');
+    await fresh(); await write("", "Miners discovered a hidden cavern beneath the mountain.", "hidden cavern");
+    await write("", "Miners discovered a rusty lantern beneath the mountain.", "rusty lantern");
+    await a.js('localStorage["cijing-editor-history-v2"]=JSON.stringify(JSON.parse(localStorage["cijing-editor-history-v2"]).filter(e=>!e.draft.article.includes("cavern")));state.editorTools.captureHistory("清空前");true');
+    await fresh(); await write("", "Gardeners trim the thorny bushes before sunrise.", "thorny bushes");
+    const kept = () => lines().filter(line => /nets|harbour|Harbour|Wooden|thorny/.test(line)).sort().join("\n"), old = kept(), unsaved = has("hidden cavern");
+    await press(a, "历史");
+    await a.js('[...$$("#historyList .history-item").find(r=>r.textContent.includes("Miners")||r.textContent.includes("lantern")||YujieHistory.articles().find(x=>x.doc===r.dataset.doc)?.entry.draft.article.includes("lantern")).querySelectorAll(".history-tools .button")].at(-1).click();true');
+    await wait("清理", () => !has("rusty lantern"));
+    check("删除文章时，没有存成版本的旧句子也清掉", unsaved > 0 && !has("hidden cavern"), { unsaved, left: has("hidden cavern") });
+    check("其他文章和正在编辑的文章的释义一条不少", old.split("\n").length >= 6 && kept() === old, { old, now: kept() });
   }
   await a.js('$("#historyDialog").open&&$("#historyDialog").close();true');
   await press(a, "English"); await press(a, "Dark"); await press(a, "History"); await shot(a, "dark-english");

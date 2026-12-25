@@ -397,6 +397,16 @@
     bar.hidden = false;
   }
 
+  // Saved definitions contain sentences. Only those of the articles that are left may stay, so
+  // sentences that were rewritten before a version was saved go as well.
+  function forgetSentences() {
+    const whole = draft => plain(draft.fields?.title) + "\n" + plain(draft.article);
+    const keep = Array.from(new Set([hooks.current(), ...read().map(entry => entry.draft)].map(whole))).join("\n");
+    fetch("/api/article-info/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keep }) })
+      .then(response => { if (!response.ok) throw new Error(response.status); })
+      .catch(error => console.warn("Could not clear saved definitions", error));
+  }
+
   function remove(gone, all = false) {
     const docs = new Set(gone.map(article => article.doc));
     const notes = readNotes();
@@ -408,12 +418,7 @@
     localStorage.setItem(HISTORY_KEY, JSON.stringify(read().filter(entry => !docs.has(docOf(entry)))));
     removed.backups.forEach(([key]) => localStorage.removeItem(key));
     writeNotes(notes);
-    // The definitions saved for these articles contain their sentences. Those that the open
-    // article shares are still needed.
-    const whole = draft => plain(draft.fields?.title) + "\n" + plain(draft.article), keep = whole(hooks.current());
-    const texts = all ? [{ all: true, keep }] : removed.entries.map(entry => ({ text: whole(entry.draft), keep }));
-    texts.forEach(body => fetch("/api/article-info/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-      .catch(error => console.warn("Could not clear saved definitions", error)));
+    forgetSentences();
     say(all ? tr(`已删除 ${gone.length} 篇文章。关闭历史后无法撤销。`, `${gone.length} articles deleted. You can undo until you close History.`)
       : tr("已删除。关闭历史后无法撤销。", "Deleted. You can undo until you close History."), tr("撤销", "Undo"), restore);
     refresh();
