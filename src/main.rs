@@ -3939,7 +3939,10 @@ fn authorize(headers: &str, host: &str, token: &str) -> Result<usize, String> {
         .unwrap_or(&"0")
         .parse::<usize>()
         .map_err(|_| "Bad length")?;
-    let limit = if matches!(path, "/api/store" | "/api/article-info/forget") {
+    let limit = if path == "/api/store" {
+        // One authenticated import can contain thirty previous localStorage origins.
+        512 * 1024 * 1024
+    } else if path == "/api/article-info/forget" {
         32 * 1024 * 1024
     } else {
         MAX_HTTP_BODY_BYTES
@@ -3965,8 +3968,12 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>) {
         405 => "Method Not Allowed",
         _ => "Internal Server Error",
     };
+    let legacy_frames = READER_PORTS
+        .map(|port| format!("http://127.0.0.1:{port}/__reader_legacy"))
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' https://api.dictionaryapi.dev https://freedictionaryapi.com https://commons.wikimedia.org; media-src blob: https://api.dictionaryapi.dev https://upload.wikimedia.org; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-src http://127.0.0.1:8765; frame-ancestors 'none'\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' https://api.dictionaryapi.dev https://freedictionaryapi.com https://commons.wikimedia.org; media-src blob: https://api.dictionaryapi.dev https://upload.wikimedia.org; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-src {legacy_frames}; frame-ancestors 'none'\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
         body_bytes.len()
     );
     for header in extra_headers {
@@ -4045,6 +4052,10 @@ fn route_request(
         ("GET", "/") | ("GET", "/index.html") => html(INDEX_HTML),
         ("GET", "/store.js") => text(
             include_str!("../assets/web/store.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        ("GET", "/migration.js") => text(
+            include_str!("../assets/web/migration.js"),
             "text/javascript; charset=utf-8",
         ),
         ("GET", "/legacy.js") => text(
@@ -4267,8 +4278,10 @@ impl Drop for CleanExports {
     }
 }
 
+const READER_PORTS: std::ops::Range<u16> = 8765..8795;
+
 fn bind_server() -> Result<(TcpListener, u16), String> {
-    for port in 8765..8795 {
+    for port in READER_PORTS {
         match TcpListener::bind(("127.0.0.1", port)) {
             Ok(listener) => return Ok((listener, port)),
             Err(_) => continue,
@@ -4375,8 +4388,15 @@ fn main() -> Result<(), String> {
     let token: String = secret.iter().map(|b| format!("{b:02x}")).collect();
     TOKEN.set(token.clone()).unwrap();
     let root = models::data_dir().ok_or("Missing user data folder")?;
+    // An external browser cannot see the desktop WebView2 profile.
+    let desktop = cfg!(windows) && !no_open && !args.iter().any(|a| a == "--browser");
+    let folder = if desktop {
+        "storage"
+    } else {
+        "browser-storage"
+    };
     STORE
-        .set(store::Store::new(root.join("storage")))
+        .set(store::Store::new(root.join(folder)))
         .ok()
         .expect("single server");
     let url = format!("http://127.0.0.1:{port}/");

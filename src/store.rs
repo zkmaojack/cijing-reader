@@ -86,6 +86,12 @@ impl Store {
     }
 
     fn open(&self) -> Result<Connection> {
+        // An interruption between the two directory renames must not start a
+        // second migration from old WebView data.
+        let pending = self.root.with_extension("restart");
+        if !self.root.try_exists()? && pending.join("migrated").try_exists()? {
+            fs::rename(pending, &self.root)?;
+        }
         fs::create_dir_all(&self.root)?;
         let file = self.root.join("reader.db");
         let migrated = self.root.join("migrated").try_exists()?;
@@ -103,6 +109,67 @@ impl Store {
                 CREATE TABLE IF NOT EXISTS migration(id INTEGER PRIMARY KEY CHECK(id=1), completed INTEGER NOT NULL, purge INTEGER NOT NULL DEFAULT 0, cleaned INTEGER NOT NULL DEFAULT 0);")?;
         }
         Ok(db)
+    }
+
+    fn damaged(&self) -> Result<bool> {
+        let path = self.root.join("reader.db");
+        if !self.root.join("migrated").is_file() || !path.is_file() {
+            return Ok(false);
+        }
+        if path.metadata()?.len() == 0 {
+            return Ok(true);
+        }
+        let probe = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|db| {
+                db.busy_timeout(std::time::Duration::from_millis(300))?;
+                db.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
+            });
+        Ok(match probe {
+            Ok(result) => result != "ok",
+            Err(err) => matches!(
+                err.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+            ),
+        })
+    }
+
+    fn restart(&self) -> Result<Value> {
+        if !self.damaged()? {
+            return Err("No confirmed database damage".into());
+        }
+        let suffix = format!("{}-{:016x}", now(), getrandom::u64()?);
+        let archive = self.root.with_extension(format!("damaged-{suffix}"));
+        let staging = self.root.with_extension(format!("new-{suffix}"));
+        let pending = self.root.with_extension("restart");
+        // Keep the original retention deadline even if the database is unreadable.
+        let completed = self
+            .root
+            .join("migrated")
+            .metadata()?
+            .modified()?
+            .duration_since(UNIX_EPOCH)?
+            .as_secs() as i64;
+        fs::create_dir(&staging)?;
+        {
+            let fresh = Store::new(staging.clone());
+            fresh.request(r#"{"op":"import","items":{}}"#)?;
+            let db = fresh.open()?;
+            db.execute("UPDATE migration SET completed=?1", [completed])?;
+        }
+        if pending.try_exists()? {
+            fs::rename(
+                &pending,
+                self.root.with_extension(format!("unused-{suffix}")),
+            )?;
+        }
+        fs::rename(&staging, &pending)?;
+        // Preserve the database, its journal and emergency file together.
+        fs::rename(&self.root, &archive)?;
+        if let Err(error) = fs::rename(&pending, &self.root) {
+            let _ = fs::rename(&archive, &self.root);
+            return Err(error.into());
+        }
+        Ok(json!({"archive":archive.display().to_string()}))
     }
 
     fn snapshot(&self, db: &Connection) -> Result<Value> {
@@ -126,18 +193,74 @@ impl Store {
         )?)
     }
 
+    // WebView2 has not opened its LevelDB files yet. Only remove the private
+    // profile stores after a committed migration and a completed logical purge.
+    pub fn sweep_profile(&self, profile: &Path) -> Result<()> {
+        if !self.root.join("migrated").try_exists()? {
+            return Ok(());
+        }
+        let db = self.open()?;
+        let pending: bool = db.query_row(
+            "SELECT cleaned=1 AND purge<>2 FROM migration WHERE id=1",
+            [],
+            |r| r.get(0),
+        )?;
+        if !pending {
+            return Ok(());
+        }
+        for name in ["Local Storage", "IndexedDB"] {
+            let mut dir = profile.to_owned();
+            for part in ["", "EBWebView", "Default", name] {
+                if !part.is_empty() {
+                    dir.push(part);
+                }
+                if !dir.try_exists()? {
+                    break;
+                }
+                let meta = dir.symlink_metadata()?;
+                if !meta.is_dir() || meta.is_symlink() {
+                    return Err("Unexpected profile path".into());
+                }
+                #[cfg(windows)]
+                if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
+                    return Err("Refusing to follow a profile reparse point".into());
+                }
+                if part == name {
+                    fs::remove_dir_all(&dir)?;
+                }
+            }
+        }
+        db.execute("UPDATE migration SET purge=2 WHERE id=1", [])?;
+        Ok(())
+    }
+
     pub fn request(&self, body: &str) -> Result<Value> {
         let input: Value = serde_json::from_str(body)?;
         let op = input["op"].as_str().ok_or("Missing operation")?;
         let mut lock = self.db.lock().map_err(|_| "Storage lock failed")?;
         let copy = self.root.join("recovery.json");
         match op {
+            "canRestart" => return Ok(json!(self.damaged()?)),
+            "restart" if input["confirmed"] == true => {
+                *lock = None;
+                return self.restart();
+            }
             "recover" => {
                 return match fs::read(&copy) {
                     Ok(bytes) => {
-                        let draft: Value = serde_json::from_slice(&bytes)?;
-                        check_draft(&draft)?;
-                        Ok(draft)
+                        if let Ok(draft) = serde_json::from_slice::<Value>(&bytes)
+                            && check_draft(&draft).is_ok()
+                        {
+                            Ok(draft)
+                        } else {
+                            let name = format!(
+                                "recovery-damaged-{}-{:016x}.json",
+                                now(),
+                                getrandom::u64()?
+                            );
+                            fs::rename(&copy, self.root.join(&name))?;
+                            Ok(json!({"damagedCopy":name}))
+                        }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
                     Err(e) => Err(e.into()),
@@ -186,6 +309,17 @@ impl Store {
             if self.snapshot(&tx)? != input["items"] {
                 return Err("Migration verification failed".into());
             }
+            if let Some(bad) = input["rejected"].as_array() {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS legacy_rejected(original TEXT NOT NULL)",
+                )?;
+                for item in bad {
+                    tx.execute(
+                        "INSERT INTO legacy_rejected VALUES(?1)",
+                        [item.as_str().ok_or("Invalid quarantine record")?],
+                    )?;
+                }
+            }
             tx.execute("INSERT INTO migration(id,completed) VALUES(1,?1)", [now()])?;
             #[cfg(test)]
             if self
@@ -205,12 +339,14 @@ impl Store {
                 if !marker.try_exists()? {
                     atomic_file(&marker, b"1")?;
                 }
-                Ok(json!({"items":items,"cleanup":Self::cleanup_due(db,now())?}))
+                Ok(json!({"items":items,"cleanup":Self::cleanup_due(db,now())?,
+                    "rejected":!migrated && input["rejected"].as_array().is_some_and(|a|!a.is_empty())}))
             }
             "due" => Ok(json!(Self::cleanup_due(db, now())?)),
             "cleaned" => {
                 let tx = db.transaction()?;
                 if Self::cleanup_due(&tx, now())? {
+                    tx.execute_batch("DROP TABLE IF EXISTS legacy_rejected")?;
                     tx.execute(
                         "DELETE FROM kv WHERE key LIKE '%-before-annotation-removal'",
                         [],
@@ -348,6 +484,74 @@ mod tests {
         store.request(r#"{"op":"cleaned"}"#).unwrap();
         assert_eq!(store.request(r#"{"op":"due"}"#).unwrap(), false);
     }
+    #[test]
+    fn healthy_or_busy_database_cannot_be_restarted() {
+        let temp = Temp::new();
+        let store = Store::new(temp.0.join("storage"));
+        store.request(&import().to_string()).unwrap();
+        let attempt = r#"{"op":"restart","confirmed":true}"#;
+        assert!(store.request(attempt).is_err());
+        let connection = store.open().unwrap();
+        connection.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert!(store.request(attempt).is_err());
+        connection.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(
+            store.request(r#"{"op":"load"}"#).unwrap()["items"],
+            import()["items"]
+        );
+    }
+
+    #[test]
+    fn preserve_rejected_data_and_corrupt_recovery() {
+        let temp = Temp::new();
+        let store = Store::new(temp.0.clone());
+        let mut payload = import();
+        let raw = r#"{"port":8766,"raw":"incomplete \ud83d"}"#;
+        payload["rejected"] = json!([raw]);
+        assert_eq!(
+            store.request(&payload.to_string()).unwrap()["rejected"],
+            true
+        );
+        let db = store.open().unwrap();
+        assert_eq!(
+            db.query_row("SELECT original FROM legacy_rejected", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            raw
+        );
+        fs::write(temp.0.join("recovery.json"), b"{broken").unwrap();
+        let result = store.request(r#"{"op":"recover"}"#).unwrap();
+        let saved = temp.0.join(result["damagedCopy"].as_str().unwrap());
+        assert_eq!(fs::read(saved).unwrap(), b"{broken");
+        assert!(store.request(r#"{"op":"recover"}"#).unwrap().is_null());
+        assert_eq!(
+            store.request(r#"{"op":"load"}"#).unwrap()["items"],
+            payload["items"]
+        );
+    }
+
+    #[test]
+    fn restart_interrupted_between_renames_resumes_without_reimport() {
+        let temp = Temp::new();
+        let root = temp.0.join("storage");
+        let store = Store::new(root.clone());
+        store.request(&import().to_string()).unwrap();
+        drop(store);
+        fs::write(root.join("reader.db"), b"damaged").unwrap();
+        let store = Store::new(root.clone());
+        assert!(store.request(r#"{"op":"restart"}"#).is_err());
+        let result = store
+            .request(r#"{"op":"restart","confirmed":true}"#)
+            .unwrap();
+        let archived = Path::new(result["archive"].as_str().unwrap());
+        assert_eq!(fs::read(archived.join("reader.db")).unwrap(), b"damaged");
+        fs::rename(&root, root.with_extension("restart")).unwrap();
+        assert_eq!(
+            store.request(&import().to_string()).unwrap()["items"],
+            json!({})
+        );
+    }
+
     #[test]
     fn corrupt_or_missing_database_cannot_silently_reimport_or_erase_recovery() {
         let temp = Temp::new();

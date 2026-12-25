@@ -32,11 +32,10 @@
           db.close();
         };
       });
-      const draft = clear ? null : JSON.parse(items[keys[0]] || "null");
-      if (recovery && (!draft || recovery.updatedAt >= (draft.updatedAt || 0))) items[keys[0]] = JSON.stringify(recovery);
+      if (!clear && recovery) items.recovery = JSON.stringify(recovery);
     }
     if (clear) for (const key of keys) localStorage.removeItem(key);
-    return items;
+    return clear ? {} : items;
   }
   if (window === parent) {
     window.readOldProfile = legacy;

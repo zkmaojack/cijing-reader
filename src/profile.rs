@@ -10,8 +10,17 @@ const PAGE_STORAGE: &str = "EBWebView/Default/Local Storage";
 /// The WebView2 folder. Versions before 2.0 kept it beside the program, so the first start
 /// copies what is there. The old folder is left as it was.
 pub fn web_folder() -> Option<PathBuf> {
-    let folder = data_dir()?.join("WebView2");
-    if !folder.join(PAGE_STORAGE).is_dir()
+    let root = data_dir()?;
+    let folder = root.join("WebView2");
+    let migrated = root.join("storage/migrated").try_exists().unwrap_or(true);
+    if migrated
+        && let Some(store) = super::STORE.get()
+        && let Err(error) = store.sweep_profile(&folder)
+    {
+        eprintln!("Legacy profile cleanup deferred: {error}");
+    }
+    if !migrated
+        && !folder.join(PAGE_STORAGE).is_dir()
         && let Some(old) = std::env::current_exe()
             .ok()
             .and_then(|exe| old_folder(exe.parent()?))

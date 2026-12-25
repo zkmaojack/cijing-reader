@@ -12,12 +12,18 @@
 实现和复测要点
 
 - Codex 基于 735e753 开发。src/store.rs 使用 %LOCALAPPDATA%/YujieReader/storage/reader.db，测试用 YUJIE_DATA_DIR 隔离。应急文件为同目录 recovery.json。保留原键名和 JSON 数据格式，网页 readerStore 仅读取已提交快照。保存失败时禁止引导和安装更新，放弃修改继续等待应急副本清理，最多约 1 秒。
-- 桌面启动由 src/storage_host.rs 和 assets/web/legacy.js 读取固定 WebView2 配置内 127.0.0.1:8765 的旧 localStorage 和 IndexedDB 应急副本。端口被占用时 WebView2 在内部响应专用迁移页面，不向占用者请求数据。导入、回读校验和完成时间在一个事务中提交。另存 migrated 标志防止数据库丢失后再次导入。数据库异常会阻止编辑并提示重试，保留应急文件。
-- 30 天从事务完成时间计算。启动时和运行期间每小时检查一次。清空时先提交清理请求再立即执行，意外退出会在下次启动重试。仅清理旧版应用键和旧应急记录，不清空整个 WebView2 文件夹。2.0.1 若曾在其他临时端口单独写入过另一份历史，本次只自动导入固定 8765 的数据。
+- 桌面 WebView2 通过 src/storage_host.rs 在内部响应 8765 到 8794 的迁移页面。assets/web/migration.js 合并 30 个来源的历史、草稿和有效应急副本，设置优先取 8765。浏览器和 --no-open 使用独立 browser-storage，不写桌面 storage 目录。无效记录和修复前的原始内容单独存放于 legacy_rejected，随旧副本清理。损坏的 recovery.json 改名保留并提示。程序启动时检查数据库完整性。
+- 迁移成功的事务写入时间是 30 天的起点。启动时及运行期间每小时检查一次。清空时立即清理所有来源的旧应用键、旧应急记录，并记录清理结果。下一次创建 WebView2 前检查迁移和清理标记，清除固定配置中 Local Storage 和 IndexedDB 的残留文件，失败后重试。不会删除 2.0 之前程序旁的 *.exe.WebView2 文件夹，也不会自动清理用户显式封存的损坏库。
+- 用户已同意加入“保留损坏文件并重新开始”。仅已迁移且确认 SQLite 文件损坏时显示，必须再次确认。先准备空库，再把旧目录完整改名到 storage.damaged-时间-随机数，最后换入新库。中断后从 storage.restart 继续，避免重新导入已删除的文章。被锁定或磁盘暂时不可用时不提供重建。
 - 本机服务验证 Host、Origin 和每次进程启动新生成的随机令牌。POST 必须提供同源 Origin，GET 允许浏览器省略 Origin。所有 API 和导出下载均需 X-Yujie-Token。WebView2 通过启动脚本传入，命令行浏览器模式的启动地址在片段携带令牌，不要把该地址发给别人。--speech-worker 仍先于数据服务初始化。
 - 先运行 cargo fmt -- --check 和 cargo test --offline。PowerShell 中设置 $env:CARGO_TARGET_DIR="$PWD/target/claude-ui"，运行 cargo build --release --offline。固定依赖和许可见 Cargo.toml、Cargo.lock、THIRD_PARTY_NOTICES.md。
 - 串行运行 node tests/storage.mjs 及 node tests/storage.mjs --expire。第一个可选位置参数为从 d9a886a 源码独立编译的 2.0.1 可执行文件（本机 target/store-201.exe），第二个为新程序。使用 Node 24 内置 SQLite 在测试副本中模拟 30 天到期及真实写入错误。不要从仓库的 2.0.1/ 目录取测试程序。
 - 其他更新过的测试见 tests/tour-recovery.mjs、tests/gloss/run.mjs、tests/installer/{run,update}.mjs、tests/preview-pan/{run,ui-audit}.mjs、tests/preview-pan/desktop/{app,history,run,speech,tour}.mjs。由 Claude 重新制作安装包后独立复测、扫描和准备发布。
+
+Codex 在 d6c06ef 之后的验证（待 Claude 复测）
+
+- node tests/storage-risk.mjs 9/9，未修改 Claude 的用例。node tests/migration.mjs 检查编号冲突、重复版本、最后一个端口的草稿、隔离记录及 Unicode。node tests/storage.mjs 和加 --expire 各 7/7，包含取消和确认重建。node tests/tour-recovery.mjs 5/5。cargo test --offline --locked 56/56。
+- 增加了中英文提示，更新 tests/preview-pan/desktop/app.mjs 的错误检测。测试使用独立副本和自编文章。以下为上一轮记录，不表示本次重新跑了全部项目。
 
 Codex 本地验证记录（2026-12-25）
 

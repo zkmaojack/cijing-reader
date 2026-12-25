@@ -24,7 +24,7 @@ export async function launch(exe, cwd, args = [], env = {}) {
   app.js = async expression => { const r = await app.cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   app.until = async (expr, what = expr, tries = 100) => { for (let n = 0; n < tries; n++) { if (await app.js(expr)) return true; await sleep(100); } throw Error("等待超时：" + what); };
   if (env.EXPECT_STORAGE_ERROR) {
-    await app.until('document.querySelector("dialog[open]")?.textContent.includes("文章库无法读取")', "存储错误提示");
+    await app.until('/文章库无法读取|Could not open or migrate/.test(document.querySelector("dialog[open]")?.textContent)', "存储错误提示");
   } else {
     await app.until('typeof state!=="undefined"&&!!state.draftReady', "启动");
     if (!env.TOUR) await app.js('(async()=>{for(let n=0;n<30&&!(window.readerStore || localStorage).getItem("yujie-tour-done-v1");n++){$("#tour")?.close();await new Promise(r=>setTimeout(r,100))}})()');

@@ -105,6 +105,22 @@ try {
   assert.equal(fs.readFileSync(path.join(storage,"recovery.json"),"utf8"),backup);
   assert.equal(fs.readFileSync(path.join(storage,"reader.db"),"utf8"),"damaged fixture");
   console.log("PASS damaged database blocks blank editor and exposes copy without overwriting files");
+  await a.until('!!document.querySelector("#archiveAndRestart")');
+  await a.js('document.querySelector("#archiveAndRestart").click();document.querySelector("#confirmArchive").previousElementSibling.click();true');
+  await a.until('!document.querySelector("#confirmArchive")');
+  assert.equal(fs.readFileSync(path.join(storage,"reader.db"),"utf8"),"damaged fixture");
+  await a.js('document.querySelector("#archiveAndRestart").click();document.querySelector("#confirmArchive").click();true');
+  await a.until('document.querySelector("#confirmArchive")?.parentNode?.textContent.includes("storage.damaged-")');
+  const archived = fs.readdirSync(path.dirname(storage)).find(name=>name.startsWith("storage.damaged-"));
+  assert.ok(archived);
+  assert.equal(fs.readFileSync(path.join(storage,"..",archived,"reader.db"),"utf8"),"damaged fixture");
+  assert.equal(fs.readFileSync(path.join(storage,"..",archived,"recovery.json"),"utf8"),backup);
+  await a.js('document.querySelector("#confirmArchive").click();true');
+  await sleep(700);
+  await a.until('typeof state!=="undefined" && state.draftReady');
+  assert.deepEqual(await get(a),[]);
+  assert.equal(await a.js('$("#article").value'),"");
+  console.log("PASS cancelling preserves files; explicit confirmation archives database and recovery and starts empty");
   await stop(a);
 } finally {
   for (const child of children) child.kill();

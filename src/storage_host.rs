@@ -9,18 +9,24 @@ pub fn prepare(view: &WebView, url: &str) -> windows_core::Result<()> {
     let parent = url.trim_end_matches('/').to_owned();
     let web = view.webview();
     let env = view.environment();
-    let filter = HSTRING::from("http://127.0.0.1:8765/__reader_legacy");
+
     // SAFETY: COM objects belong to this UI thread. The event owns the environment
     // and each response owns its stream, which copies the embedded HTML.
     unsafe {
-        if let Ok(v22) = web.cast::<ICoreWebView2_22>() {
-            v22.AddWebResourceRequestedFilterWithRequestSourceKinds(
-                &filter,
-                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
-                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
-            )?;
-        } else {
-            web.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT)?;
+        for port in super::READER_PORTS {
+            let filter = HSTRING::from(format!("http://127.0.0.1:{port}/__reader_legacy"));
+            if let Ok(v22) = web.cast::<ICoreWebView2_22>() {
+                v22.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                    &filter,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+                    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+                )?;
+            } else {
+                web.AddWebResourceRequestedFilter(
+                    &filter,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+                )?;
+            }
         }
         let mut ticket = 0;
         let html = format!(
