@@ -5,15 +5,15 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const INDEX_HTML: &str = include_str!("../assets/web/index.html");
-const UI_LANGUAGE_PACKS_JS: &str = include_str!("../assets/web/ui-language-packs.js");
 const I18N_JS: &str = include_str!("../assets/web/i18n.js");
+const PAGINATION_JS: &str = include_str!("../assets/web/pagination.js");
 const APP_JS: &str = include_str!("../assets/web/app.js");
 const EDITOR_TOOLS_JS: &str = include_str!("../assets/web/editor-tools.js");
 const STYLES_CSS: &str = include_str!("../assets/web/styles.css");
@@ -32,17 +32,6 @@ static FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 const MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
 const REMOTE_TRANSLATION_COOLDOWN: Duration = Duration::from_secs(5 * 60);
-
-fn background_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut command = Command::new(program);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command
-}
 
 fn spawn_background_powershell(args: &[String]) -> std::io::Result<std::process::Child> {
     let mut last_not_found = None;
@@ -89,7 +78,15 @@ impl LexiconEntry {
     }
 }
 
+mod gloss;
+mod local_ai;
+mod models;
+mod profile;
+use models::background_command;
+
 struct AppState {
+    local_ai: local_ai::LocalAi,
+    glosser: gloss::Glosser,
     profiles: Vec<GradeProfile>,
     known_words: HashMap<String, HashSet<String>>,
     basic_words: HashSet<String>,
@@ -147,6 +144,8 @@ impl AppState {
         }
 
         Ok(Self {
+            local_ai: local_ai::LocalAi::load(),
+            glosser: gloss::Glosser::load(),
             profiles,
             known_words,
             basic_words,
@@ -274,21 +273,9 @@ fn target_language_name(code: &str) -> Option<&'static str> {
     })
 }
 
-fn target_language(body: &str) -> String {
-    let code = json_string(body, "targetLanguage").unwrap_or_else(|| "zh-Hans".to_string());
-    if target_language_name(&code).is_some() {
-        code
-    } else {
-        "zh-Hans".to_string()
-    }
-}
-
-fn pronunciation_scheme(body: &str) -> String {
-    let scheme = json_string(body, "pronunciationScheme").unwrap_or_else(|| "ipa-us".to_string());
-    match scheme.as_str() {
-        "ipa-us" | "ipa-uk" | "ipa" | "target-friendly" | "syllable" | "none" => scheme,
-        _ => "ipa-us".to_string(),
-    }
+fn target_language(_body: &str) -> String {
+    // Ignore obsolete language preferences from earlier desktop clients.
+    "zh-Hans".to_string()
 }
 
 fn load_profiles() -> Result<Vec<GradeProfile>, String> {
@@ -541,7 +528,10 @@ fn parse_custom_annotations(custom_text: &str) -> (Vec<LexiconEntry>, Vec<String
                 break;
             }
         }
-        if parts.len() >= 3 && !parts[0].is_empty() && !parts[2].is_empty() {
+        if parts.len() >= 3
+            && !parts[0].is_empty()
+            && (!parts[1].is_empty() || !parts[2].is_empty())
+        {
             entries.push(LexiconEntry {
                 term: parts[0].clone(),
                 ipa: parts[1].clone(),
@@ -758,176 +748,14 @@ fn normalize_pronunciation_source(raw: &str) -> String {
         .to_string()
 }
 
-fn british_ipa_approximation(source: &str) -> String {
-    let normalized = source
-        .replace("ɝ", "ɜː")
-        .replace("ɚ", "ə")
-        .replace("oʊ", "əʊ");
-    let chars: Vec<char> = normalized.chars().collect();
-    let mut out = String::new();
-    for (index, ch) in chars.iter().copied().enumerate() {
-        if ch == 'ɛ' {
-            out.push('e');
-            continue;
-        }
-        out.push(ch);
-        if matches!(ch, 'ɑ' | 'u' | 'i') && chars.get(index + 1) != Some(&'ː') {
-            out.push('ː');
-        }
-    }
-    out
-}
-
-fn generic_ipa(source: &str) -> String {
-    source.replace("ɝ", "ɜr").replace("ɚ", "ər")
-}
-
-fn readable_respelling(source: &str) -> String {
-    let chars: Vec<char> = source.chars().collect();
-    let mut out = String::new();
-    let mut index = 0usize;
-    while index < chars.len() {
-        let pair = if index + 1 < chars.len() {
-            Some((chars[index], chars[index + 1]))
-        } else {
-            None
-        };
-        let paired = match pair {
-            Some(('t', 'ʃ')) => Some("ch"),
-            Some(('d', 'ʒ')) => Some("j"),
-            Some(('a', 'ʊ')) => Some("ow"),
-            Some(('a', 'ɪ')) => Some("eye"),
-            Some(('e', 'ɪ')) => Some("ay"),
-            Some(('o', 'ʊ')) => Some("oh"),
-            Some(('ɔ', 'ɪ')) => Some("oy"),
-            _ => None,
-        };
-        if let Some(value) = paired {
-            out.push_str(value);
-            index += 2;
-            continue;
-        }
-        match chars[index] {
-            'ɝ' => out.push_str("ur"),
-            'ɚ' => out.push_str("er"),
-            'ɑ' => out.push_str("ah"),
-            'æ' => out.push('a'),
-            'ɔ' => out.push_str("aw"),
-            'ɛ' => out.push_str("eh"),
-            'ɪ' => out.push_str("ih"),
-            'i' => out.push_str("ee"),
-            'ʊ' => out.push('u'),
-            'u' => out.push_str("oo"),
-            'ʌ' | 'ə' => out.push_str("uh"),
-            'θ' | 'ð' => out.push_str("th"),
-            'ʃ' => out.push_str("sh"),
-            'ʒ' => out.push_str("zh"),
-            'ŋ' => out.push_str("ng"),
-            'ɡ' => out.push('g'),
-            'j' => out.push('y'),
-            'ˈ' => out.push('\''),
-            'ˌ' => out.push(','),
-            '.' | '·' => out.push('-'),
-            other => out.push(other),
-        }
-        index += 1;
-    }
-    out
-}
-
-fn syllable_pronunciation(source: &str) -> String {
-    let mut chars = Vec::new();
-    let mut boundaries = HashSet::new();
-    for ch in source.chars() {
-        if matches!(ch, '.' | '·') {
-            boundaries.insert(chars.len());
-        } else {
-            chars.push(ch);
-        }
-    }
-
-    let is_vowel = |ch: char| {
-        matches!(
-            ch,
-            'a' | 'e'
-                | 'i'
-                | 'o'
-                | 'u'
-                | 'ɑ'
-                | 'æ'
-                | 'ɔ'
-                | 'ɛ'
-                | 'ɪ'
-                | 'ʊ'
-                | 'ʌ'
-                | 'ə'
-                | 'ɚ'
-                | 'ɝ'
-                | 'ɜ'
-        )
-    };
-    let is_diphthong = |first: char, second: char| {
-        matches!(
-            (first, second),
-            ('a', 'ʊ') | ('a', 'ɪ') | ('e', 'ɪ') | ('o', 'ʊ') | ('ɔ', 'ɪ')
-        )
-    };
-    let mut vowel_spans = Vec::new();
-    let mut index = 0usize;
-    while index < chars.len() {
-        if is_vowel(chars[index]) {
-            let end = if index + 1 < chars.len() && is_diphthong(chars[index], chars[index + 1]) {
-                index + 1
-            } else {
-                index
-            };
-            vowel_spans.push((index, end));
-            index = end + 1;
-        } else {
-            index += 1;
-        }
-    }
-
-    for pair in vowel_spans.windows(2) {
-        let (_, previous_end) = pair[0];
-        let (next_start, _) = pair[1];
-        let mut between = (previous_end + 1)..next_start;
-        let stress_boundary = between
-            .clone()
-            .find(|position| matches!(chars[*position], 'ˈ' | 'ˌ'));
-        let consonant_boundary = between.rfind(|position| !matches!(chars[*position], 'ˈ' | 'ˌ'));
-        boundaries.insert(stress_boundary.or(consonant_boundary).unwrap_or(next_start));
-    }
-
-    let mut out = String::new();
-    for (index, ch) in chars.into_iter().enumerate() {
-        if boundaries.contains(&index) && !out.is_empty() && !out.ends_with('·') {
-            out.push('·');
-        }
-        out.push(ch);
-    }
-    out.trim_matches('·').to_string()
-}
-
-fn format_pronunciation(raw: &str, scheme: &str) -> String {
-    if scheme == "none" {
-        return String::new();
-    }
-    let source = normalize_pronunciation_source(raw);
-    if source.is_empty() {
-        return String::new();
-    }
-    let formatted = match scheme {
-        "ipa-uk" => british_ipa_approximation(&source),
-        "ipa" => generic_ipa(&source),
-        "target-friendly" => readable_respelling(&source),
-        "syllable" => syllable_pronunciation(&source),
-        _ => source,
-    };
-    if formatted.is_empty() {
+fn format_pronunciation(raw: &str) -> String {
+    let ipa = normalize_pronunciation_source(raw)
+        .replace("ɝ", "ɜr")
+        .replace("ɚ", "ər");
+    if ipa.is_empty() {
         String::new()
     } else {
-        format!("({formatted})")
+        format!("({ipa})")
     }
 }
 
@@ -1255,6 +1083,7 @@ struct TextSizes {
     zh_hps: usize,
     line_height: f32,
     word_spacing_pt: f32,
+    margins: [f32; 4],
     page_size: PageSize,
 }
 
@@ -1268,9 +1097,10 @@ struct PageSize {
 impl TextSizes {
     fn default_body() -> Self {
         Self {
-            english_hps: 27,
-            ipa_hps: 13,
-            zh_hps: 13,
+            english_hps: 28,
+            ipa_hps: 18,
+            zh_hps: 18,
+            margins: [20.0; 4],
             line_height: 2.15,
             word_spacing_pt: 0.0,
             page_size: page_size_from_code("letter"),
@@ -1278,7 +1108,7 @@ impl TextSizes {
     }
 
     fn title_hps(&self) -> usize {
-        (self.english_hps + 9).clamp(24, 72)
+        self.english_hps + 9
     }
 }
 
@@ -1329,7 +1159,6 @@ fn generate_docx(
     annotate_unknown: bool,
     grade_code: &str,
     target_language: &str,
-    pronunciation_scheme: &str,
     sizes: TextSizes,
 ) -> Result<Vec<String>, String> {
     let article_text = prepare_article_text(article_text, title)?;
@@ -1350,7 +1179,6 @@ fn generate_docx(
             annotate_unknown,
             &mut missing_terms,
             target_language == "zh-Hans",
-            pronunciation_scheme,
         );
         paragraphs.push(items_to_docx_paragraph(
             &items,
@@ -1361,7 +1189,12 @@ fn generate_docx(
         ));
     }
 
+    let mut page_break = false;
     for raw_para in article_text.split('\n') {
+        if raw_para.trim() == "[[分页]]" {
+            page_break = true;
+            continue;
+        }
         let text = raw_para.trim();
         if text.is_empty() {
             paragraphs.push("<w:p/>".to_string());
@@ -1377,15 +1210,14 @@ fn generate_docx(
             annotate_unknown,
             &mut missing_terms,
             target_language == "zh-Hans",
-            pronunciation_scheme,
         );
-        paragraphs.push(items_to_docx_paragraph(
-            &items,
-            sizes.english_hps,
-            sizes,
-            "left",
-            false,
-        ));
+        let paragraph = items_to_docx_paragraph(&items, sizes.english_hps, sizes, "left", false);
+        paragraphs.push(if page_break && !paragraphs.is_empty() {
+            paragraph.replacen("<w:pPr>", "<w:pPr><w:pageBreakBefore/>", 1)
+        } else {
+            paragraph
+        });
+        page_break = false;
     }
 
     let layout_report = audit_docx_ruby_layout(&paragraphs)?;
@@ -1410,7 +1242,6 @@ struct PreviewOptions<'a> {
     annotate_unknown: bool,
     grade_code: &'a str,
     target_language: &'a str,
-    pronunciation_scheme: &'a str,
 }
 
 fn render_preview_html(
@@ -1440,7 +1271,6 @@ fn render_preview_html(
             options.annotate_unknown,
             &mut missing_terms,
             options.target_language == "zh-Hans",
-            options.pronunciation_scheme,
         );
         html.push_str("<p class=\"preview-line preview-title\">");
         html.push_str(&items_to_preview_html(&items));
@@ -1448,6 +1278,10 @@ fn render_preview_html(
     }
 
     for raw_para in article_text.split('\n') {
+        if raw_para.trim() == "[[分页]]" {
+            html.push_str("<span data-page-break></span>");
+            continue;
+        }
         let text = raw_para.trim();
         if text.is_empty() {
             html.push_str("<p class=\"preview-line preview-empty\">&nbsp;</p>");
@@ -1463,7 +1297,6 @@ fn render_preview_html(
             options.annotate_unknown,
             &mut missing_terms,
             options.target_language == "zh-Hans",
-            options.pronunciation_scheme,
         );
         html.push_str("<p class=\"preview-line\">");
         html.push_str(&items_to_preview_html(&items));
@@ -1484,7 +1317,6 @@ fn generate_pdf(
     annotate_unknown: bool,
     grade_code: &str,
     target_language: &str,
-    pronunciation_scheme: &str,
     sizes: TextSizes,
 ) -> Result<Vec<String>, String> {
     let (preview_html, missing) = render_preview_html(
@@ -1496,7 +1328,6 @@ fn generate_pdf(
             annotate_unknown,
             grade_code,
             target_language,
-            pronunciation_scheme,
         },
     )?;
     if let Some(parent) = output_path.parent() {
@@ -1531,7 +1362,7 @@ fn printable_preview_html(preview_html: &str, sizes: TextSizes) -> String {
             "<title>语界精读 PDF</title><style>",
             "@page{{size:{page_width} {page_height};margin:0;}}",
             "html,body{{width:{page_width};min-height:{page_height};margin:0;padding:0;background:white;color:#111827;}}",
-            ".preview-page{{width:{page_width};min-height:{page_height};padding:0.82in;box-sizing:border-box;background:white;",
+            ".preview-page{{display:flow-root;width:{page_width};height:{page_height};padding:{margins};break-after:page;box-sizing:border-box;background:white;",
             "font-family:\"Times New Roman\",serif;font-size:{english}pt;line-height:{line_height};word-spacing:{word_spacing}pt;letter-spacing:0;}}",
             ".preview-line{{margin:0 0 9pt;white-space:pre-wrap;}}",
             ".preview-title{{margin:0 0 18pt;text-align:center;font-size:{title}pt;font-weight:700;line-height:2;}}",
@@ -1543,8 +1374,11 @@ fn printable_preview_html(preview_html: &str, sizes: TextSizes) -> String {
             ".preview-token .preview-base{{font-weight:700;}}",
             ".preview-ipa{{font-family:Arial,sans-serif;font-size:{ipa}pt;}}",
             ".preview-zh{{font-family:\"Microsoft YaHei\",\"SimSun\",sans-serif;font-size:{zh}pt;}}",
-            "</style></head><body>{preview_html}</body></html>"
+            ".preview-page:last-child{{break-after:auto;}} .preview-line{{overflow-wrap:anywhere;}}",
+            "</style></head><body><main>{preview_html}</main><script>{pagination}\npaginateArticle(document.querySelector('main'));</script></body></html>"
         ),
+        margins = sizes.margins.map(|m| format!("{m}mm")).join(" "),
+        pagination = PAGINATION_JS,
         page_width = page_width,
         page_height = page_height,
         english = hps_to_points(sizes.english_hps),
@@ -1954,10 +1788,11 @@ fn annotate_items(
     annotate_unknown: bool,
     missing_terms: &mut HashSet<String>,
     use_offline_translation: bool,
-    pronunciation_scheme: &str,
 ) -> Vec<AnnotationItem> {
     let mut items = Vec::new();
-    for token in tokenize(text) {
+    let tokens = tokenize(text);
+    let words = gloss::lower(&tokens);
+    for (index, token) in tokens.iter().cloned().enumerate() {
         if !is_word_token(&token) {
             items.push(AnnotationItem {
                 text: token,
@@ -1965,13 +1800,7 @@ fn annotate_items(
             });
             continue;
         }
-        let entry = lookup_entry(
-            state,
-            &token,
-            lexicon,
-            use_offline_translation,
-            pronunciation_scheme != "none",
-        );
+        let entry = lookup_entry(state, &token, lexicon, use_offline_translation, true);
         let force = should_annotate_word(
             state,
             &token,
@@ -2001,8 +1830,26 @@ fn annotate_items(
             });
             continue;
         };
-        let ipa = format_pronunciation(&entry.ipa, pronunciation_scheme);
-        let zh = entry.zh_text();
+        let ipa = format_pronunciation(&entry.ipa);
+        // The seed list holds one fixed gloss, so ambiguous words go by their sentence instead.
+        let seeded = state.seed_lexicon.contains_key(&normalize_key(&token))
+            && !state.glosser.is_ambiguous(&words[index]);
+        let zh = (use_offline_translation && !seeded)
+            .then(|| {
+                let dictionary = state
+                    .glosser
+                    .gloss(&state.translations, &words, index)
+                    .unwrap_or_else(|| entry.zh_text());
+                if gloss::is_determiner(&words[index]) {
+                    return dictionary;
+                }
+                let sentence = tokens[gloss::sentence_range(&words, index)].concat();
+                state
+                    .local_ai
+                    .gloss(&sentence, &words[index], &dictionary)
+                    .unwrap_or(dictionary)
+            })
+            .unwrap_or_else(|| entry.zh_text());
         if ipa.is_empty() && zh.is_empty() {
             if annotate_unknown {
                 missing_terms.insert(normalize_key(&token));
@@ -2046,7 +1893,7 @@ fn items_to_docx_paragraph(
             continue;
         }
         if let Some(annotation) = &item.annotation {
-            runs.push_str(&ruby_run_xml(&item.text, annotation, base_hps));
+            runs.push_str(&ruby_run_xml(&item.text, annotation, base_hps, sizes));
         } else {
             runs.push_str(&text_run_xml(
                 &item.text,
@@ -2066,30 +1913,33 @@ fn items_to_docx_paragraph(
         0,
         after,
         ruby_line_height(base_hps, sizes),
-        title,
+        true,
     )
 }
 
-fn ruby_annotation_hps(base_hps: usize) -> usize {
-    ((base_hps * 48 + 50) / 100).clamp(10, 24)
+fn ruby_line_height(base_hps: usize, sizes: TextSizes) -> usize {
+    let minimum = base_hps * 12 + sizes.ipa_hps.max(sizes.zh_hps) * 11;
+    ((base_hps as f32 * 10.0 * sizes.line_height).round() as usize)
+        .max(minimum)
+        .max(700)
 }
 
-fn ruby_line_height(base_hps: usize, _sizes: TextSizes) -> usize {
-    let annotation_hps = ruby_annotation_hps(base_hps);
-    (base_hps * 21 + annotation_hps * 7 + 90).clamp(700, 1080)
-}
-
-fn ruby_run_xml(base: &str, annotation: &AnnotationParts, base_hps: usize) -> String {
+fn ruby_run_xml(
+    base: &str,
+    annotation: &AnnotationParts,
+    base_hps: usize,
+    sizes: TextSizes,
+) -> String {
     let color = if annotation.hard {
         Some("B35C00")
     } else {
         Some("444444")
     };
-    let annotation_hps = ruby_annotation_hps(base_hps);
-    let hps_raise = (base_hps + annotation_hps / 2).clamp(20, 42);
+    let annotation_hps = sizes.ipa_hps.max(sizes.zh_hps);
+    let hps_raise = base_hps + annotation_hps / 2;
     let mut rt_runs = text_run_xml(
         &annotation.ipa,
-        annotation_hps,
+        sizes.ipa_hps,
         color,
         annotation.hard,
         "Arial",
@@ -2098,7 +1948,7 @@ fn ruby_run_xml(base: &str, annotation: &AnnotationParts, base_hps: usize) -> St
     if !annotation.zh.is_empty() {
         rt_runs.push_str(&text_run_xml(
             &format!(" {}", annotation.zh),
-            annotation_hps,
+            sizes.zh_hps,
             color,
             annotation.hard,
             "Microsoft YaHei",
@@ -2560,6 +2410,9 @@ fn run_props_xml(
 }
 
 fn build_docx(paragraphs: &[String], sizes: TextSizes) -> Result<Vec<u8>, String> {
+    let [top, right, bottom, left] = sizes
+        .margins
+        .map(|mm| (mm * 1440.0 / 25.4).round() as usize);
     let (page_width_twips, page_height_twips) = page_size_twips(sizes.page_size);
     let document_xml = format!(
         concat!(
@@ -2567,12 +2420,21 @@ fn build_docx(paragraphs: &[String], sizes: TextSizes) -> Result<Vec<u8>, String
             "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" ",
             "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" ",
             "xmlns:xml=\"http://www.w3.org/XML/1998/namespace\"><w:body>{}",
-            "<w:sectPr><w:pgSz w:w=\"{}\" w:h=\"{}\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
+            "<w:sectPr><w:pgSz w:w=\"{}\" w:h=\"{}\"{}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
             "</w:body></w:document>"
         ),
         paragraphs.join(""),
         page_width_twips,
-        page_height_twips
+        page_height_twips,
+        if page_width_twips > page_height_twips {
+            " w:orient=\"landscape\""
+        } else {
+            ""
+        },
+        top,
+        right,
+        bottom,
+        left
     );
     let styles_xml = format!(
         concat!(
@@ -2769,7 +2631,6 @@ fn profiles_json(state: &AppState) -> String {
 fn handle_dictionary(state: &AppState, body: &str) -> (u16, String) {
     let word = json_string(body, "word").unwrap_or_default();
     let target_language = target_language(body);
-    let pronunciation_scheme = pronunciation_scheme(body);
     let word = word.trim();
     if word.is_empty() || word.len() > 120 {
         return (400, "{\"error\":\"请输入需要查询的英文单词\"}".to_string());
@@ -2796,7 +2657,7 @@ fn handle_dictionary(state: &AppState, body: &str) -> (u16, String) {
         true,
     );
     if let Some(entry) = entry {
-        let formatted_ipa = format_pronunciation(&entry.ipa, &pronunciation_scheme);
+        let formatted_ipa = format_pronunciation(&entry.ipa);
         let formatted_ipa = normalize_pronunciation_source(&formatted_ipa);
         if seen.insert(entry.term.clone()) {
             forms.insert(0, entry.term.clone());
@@ -2809,11 +2670,12 @@ fn handle_dictionary(state: &AppState, body: &str) -> (u16, String) {
         (
             200,
             format!(
-                "{{\"ok\":true,\"found\":true,\"word\":\"{}\",\"term\":\"{}\",\"ipa\":\"{}\",\"definition\":\"{}\",\"forms\":[{}]}}",
+                "{{\"ok\":true,\"found\":true,\"word\":\"{}\",\"term\":\"{}\",\"ipa\":\"{}\",\"definition\":\"{}\",\"senses\":\"{}\",\"forms\":[{}]}}",
                 json_escape(word),
                 json_escape(&entry.term),
                 json_escape(&formatted_ipa),
                 json_escape(&entry.zh),
+                json_escape(&state.glosser.entries(&state.translations, word)),
                 forms_json
             ),
         )
@@ -2838,32 +2700,38 @@ fn handle_preview(state: &AppState, body: &str) -> (u16, String) {
     let article = json_string(body, "article").unwrap_or_default();
     let title = json_string(body, "title").unwrap_or_default();
     let grade = json_string(body, "grade").unwrap_or_else(|| "P4".to_string());
-    let custom_words = json_string(body, "customWords").unwrap_or_default();
     let annotate_unknown = json_bool(body, "annotateUnknown").unwrap_or(true);
     let target_language = target_language(body);
-    let pronunciation_scheme = pronunciation_scheme(body);
     if article.trim().is_empty() {
         return (400, "{\"error\":\"请先粘贴英文文章。\"}".to_string());
     }
 
-    match render_preview_html(
-        state,
-        &article,
-        PreviewOptions {
-            title: &title,
-            custom_annotations: &custom_words,
-            annotate_unknown,
-            grade_code: &grade,
-            target_language: &target_language,
-            pronunciation_scheme: &pronunciation_scheme,
-        },
-    ) {
+    let options = PreviewOptions {
+        title: &title,
+        custom_annotations: "",
+        annotate_unknown,
+        grade_code: &grade,
+        target_language: &target_language,
+    };
+    let context = json_bool(body, "contextGloss").unwrap_or(false);
+    let (rendered, waiting) = state
+        .local_ai
+        .collect(context, || render_preview_html(state, &article, options));
+    let pending = waiting.len();
+    // The latest preview decides what the model works on.
+    state.local_ai.submit(waiting);
+    match rendered {
         Ok((html, missing)) => (
             200,
             format!(
-                "{{\"ok\":true,\"html\":\"{}\",\"missingCount\":{}}}",
+                "{{\"ok\":true,\"contextPending\":{pending},\"html\":\"{}\",\"missingCount\":{},\"missingWords\":[{}]}}",
                 json_escape(&html),
-                missing.len()
+                missing.len(),
+                missing
+                    .iter()
+                    .map(|word| format!("\"{}\"", json_escape(word)))
+                    .collect::<Vec<_>>()
+                    .join(",")
             ),
         ),
         Err(error) => (400, format!("{{\"error\":\"{}\"}}", json_escape(&error))),
@@ -2873,7 +2741,6 @@ fn handle_preview(state: &AppState, body: &str) -> (u16, String) {
 fn handle_builtin_translate(state: &AppState, body: &str) -> (u16, String) {
     let article = json_string(body, "article").unwrap_or_default();
     let grade = json_string(body, "grade").unwrap_or_else(|| "P4".to_string());
-    let custom_words = json_string(body, "customWords").unwrap_or_default();
     let target_language = target_language(body);
     if article.trim().is_empty() {
         return (400, "{\"error\":\"请先粘贴英文文章。\"}".to_string());
@@ -2885,7 +2752,7 @@ fn handle_builtin_translate(state: &AppState, body: &str) -> (u16, String) {
                 .to_string(),
         );
     }
-    let words = match builtin_translation_candidates(state, &article, &custom_words, &grade) {
+    let words = match builtin_translation_candidates(state, &article, "", &grade) {
         Ok(words) => words,
         Err(error) => return (400, format!("{{\"error\":\"{}\"}}", json_escape(&error))),
     };
@@ -2924,10 +2791,8 @@ fn handle_generate_pdf(state: &AppState, body: &str) -> (u16, String) {
     let article = json_string(body, "article").unwrap_or_default();
     let title = json_string(body, "title").unwrap_or_default();
     let grade = json_string(body, "grade").unwrap_or_else(|| "P4".to_string());
-    let custom_words = json_string(body, "customWords").unwrap_or_default();
     let annotate_unknown = json_bool(body, "annotateUnknown").unwrap_or(true);
     let target_language = target_language(body);
-    let pronunciation_scheme = pronunciation_scheme(body);
     let sizes = text_sizes_from_json(body);
     if article.trim().is_empty() {
         return (400, "{\"error\":\"请先粘贴英文文章。\"}".to_string());
@@ -2942,28 +2807,32 @@ fn handle_generate_pdf(state: &AppState, body: &str) -> (u16, String) {
         }),
         unique_suffix()
     );
-    let output_path = app_output_dir().join(&filename);
-    match generate_pdf(
-        state,
-        &article,
-        &output_path,
-        &title,
-        &custom_words,
-        annotate_unknown,
-        &grade,
-        &target_language,
-        &pronunciation_scheme,
-        sizes,
-    ) {
+    let output_path = app_temp_dir().join(&filename);
+    let context = json_bool(body, "contextGloss").unwrap_or(false);
+    let (generated, waiting) = state.local_ai.collect(context, || {
+        generate_pdf(
+            state,
+            &article,
+            &output_path,
+            &title,
+            "",
+            annotate_unknown,
+            &grade,
+            &target_language,
+            sizes,
+        )
+    });
+    match generated {
         Ok(missing) => {
             let download_url = format!("/download/{}", url_encode(&filename));
             (
                 200,
                 format!(
-                    "{{\"ok\":true,\"filename\":\"{}\",\"downloadUrl\":\"{}\",\"missingCount\":{}}}",
+                    "{{\"ok\":true,\"filename\":\"{}\",\"downloadUrl\":\"{}\",\"missingCount\":{},\"contextPending\":{}}}",
                     json_escape(&filename),
                     json_escape(&download_url),
-                    missing.len()
+                    missing.len(),
+                    waiting.len()
                 ),
             )
         }
@@ -2975,10 +2844,8 @@ fn handle_generate_docx(state: &AppState, body: &str) -> (u16, String) {
     let article = json_string(body, "article").unwrap_or_default();
     let title = json_string(body, "title").unwrap_or_default();
     let grade = json_string(body, "grade").unwrap_or_else(|| "P4".to_string());
-    let custom_words = json_string(body, "customWords").unwrap_or_default();
     let annotate_unknown = json_bool(body, "annotateUnknown").unwrap_or(true);
     let target_language = target_language(body);
-    let pronunciation_scheme = pronunciation_scheme(body);
     let sizes = text_sizes_from_json(body);
     if article.trim().is_empty() {
         return (400, "{\"error\":\"请先粘贴英文文章。\"}".to_string());
@@ -2993,28 +2860,32 @@ fn handle_generate_docx(state: &AppState, body: &str) -> (u16, String) {
         }),
         unique_suffix()
     );
-    let output_path = app_output_dir().join(&filename);
-    match generate_docx(
-        state,
-        &article,
-        &output_path,
-        &title,
-        &custom_words,
-        annotate_unknown,
-        &grade,
-        &target_language,
-        &pronunciation_scheme,
-        sizes,
-    ) {
+    let output_path = app_temp_dir().join(&filename);
+    let context = json_bool(body, "contextGloss").unwrap_or(false);
+    let (generated, waiting) = state.local_ai.collect(context, || {
+        generate_docx(
+            state,
+            &article,
+            &output_path,
+            &title,
+            "",
+            annotate_unknown,
+            &grade,
+            &target_language,
+            sizes,
+        )
+    });
+    match generated {
         Ok(missing) => {
             let download_url = format!("/download/{}", url_encode(&filename));
             (
                 200,
                 format!(
-                    "{{\"ok\":true,\"filename\":\"{}\",\"downloadUrl\":\"{}\",\"missingCount\":{}}}",
+                    "{{\"ok\":true,\"filename\":\"{}\",\"downloadUrl\":\"{}\",\"missingCount\":{},\"contextPending\":{}}}",
                     json_escape(&filename),
                     json_escape(&download_url),
-                    missing.len()
+                    missing.len(),
+                    waiting.len()
                 ),
             )
         }
@@ -3755,13 +3626,13 @@ fn run_builtin_translation_powershell(
 fn text_sizes_from_json(body: &str) -> TextSizes {
     let default = TextSizes::default_body();
     let english_hps = json_number(body, "englishHps")
-        .map(|value| (value.round() as isize).clamp(18, 48) as usize)
+        .map(|value| (value.round() as isize).clamp(14, 72) as usize)
         .unwrap_or(default.english_hps);
     let ipa_hps = json_number(body, "ipaHps")
-        .map(|value| (value.round() as isize).clamp(8, 32) as usize)
+        .map(|value| (value.round() as isize).clamp(6, 48) as usize)
         .unwrap_or(default.ipa_hps);
     let zh_hps = json_number(body, "zhHps")
-        .map(|value| (value.round() as isize).clamp(8, 34) as usize)
+        .map(|value| (value.round() as isize).clamp(6, 51) as usize)
         .unwrap_or(default.zh_hps);
     let line_height = json_number(body, "lineHeight")
         .map(|value| value.clamp(1.45, 3.2) as f32)
@@ -3770,7 +3641,7 @@ fn text_sizes_from_json(body: &str) -> TextSizes {
         .map(|value| value.clamp(-0.5, 12.0) as f32)
         .unwrap_or(default.word_spacing_pt);
     let page_size_code = json_string(body, "pageSize").unwrap_or_else(|| "letter".to_string());
-    let page_size = if page_size_code.trim().eq_ignore_ascii_case("custom") {
+    let mut page_size = if page_size_code.trim().eq_ignore_ascii_case("custom") {
         PageSize {
             width: json_number(body, "customPageWidth")
                 .map(|value| value.clamp(90.0, 500.0) as f32)
@@ -3784,7 +3655,13 @@ fn text_sizes_from_json(body: &str) -> TextSizes {
         page_size_from_code(&page_size_code)
     };
 
+    if json_string(body, "orientation").as_deref() == Some("landscape") {
+        std::mem::swap(&mut page_size.width, &mut page_size.height);
+    }
+    let margins = ["marginTop", "marginRight", "marginBottom", "marginLeft"]
+        .map(|key| json_number(body, key).unwrap_or(20.0).clamp(0.0, 35.0) as f32);
     TextSizes {
+        margins,
         english_hps,
         ipa_hps,
         zh_hps,
@@ -3979,7 +3856,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>) {
         _ => "Internal Server Error",
     };
     let mut response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' https://api.dictionaryapi.dev https://freedictionaryapi.com https://commons.wikimedia.org; media-src https://api.dictionaryapi.dev https://upload.wikimedia.org; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
         body_bytes.len()
     );
     for header in extra_headers {
@@ -4063,10 +3940,8 @@ fn route_request(
     let path = raw_path.split('?').next().unwrap_or("/");
     match (method, path) {
         ("GET", "/") | ("GET", "/index.html") => html(INDEX_HTML),
-        ("GET", "/ui-language-packs.js") => {
-            text(UI_LANGUAGE_PACKS_JS, "text/javascript; charset=utf-8")
-        }
         ("GET", "/i18n.js") => text(I18N_JS, "text/javascript; charset=utf-8"),
+        ("GET", "/pagination.js") => text(PAGINATION_JS, "text/javascript; charset=utf-8"),
         ("GET", "/app.js") => text(APP_JS, "text/javascript; charset=utf-8"),
         ("GET", "/editor-tools.js") => text(EDITOR_TOOLS_JS, "text/javascript; charset=utf-8"),
         ("GET", "/styles.css") => text(STYLES_CSS, "text/css; charset=utf-8"),
@@ -4094,6 +3969,11 @@ fn route_request(
         ("POST", "/api/dictionary") => {
             let (status, payload) = handle_dictionary(state, body);
             json(status, payload)
+        }
+        ("GET", "/api/context") => json(200, state.local_ai.status_json()),
+        ("POST", "/api/context/download") => {
+            state.local_ai.download();
+            json(200, state.local_ai.status_json())
         }
         ("POST", "/api/builtin-translate") => {
             let (status, payload) = handle_builtin_translate(state, body);
@@ -4136,17 +4016,21 @@ fn serve_download(path: &str) -> (u16, &'static str, Vec<u8>, Vec<String>) {
     {
         return json(404, "{\"error\":\"File not found\"}".to_string());
     }
-    let file_path = app_output_dir().join(&filename);
+    let file_path = app_temp_dir().join(&filename);
     match fs::read(&file_path) {
-        Ok(bytes) => (
-            200,
-            download_mime(&filename),
-            bytes,
-            vec![format!(
-                "Content-Disposition: attachment; filename=\"{}\"",
-                filename.replace('"', "")
-            )],
-        ),
+        Ok(bytes) => {
+            // The page fetches each export once and saves it where the user chose.
+            let _ = fs::remove_file(&file_path);
+            (
+                200,
+                download_mime(&filename),
+                bytes,
+                vec![format!(
+                    "Content-Disposition: attachment; filename=\"{}\"",
+                    filename.replace('"', "")
+                )],
+            )
+        }
         Err(_) => json(404, "{\"error\":\"File not found\"}".to_string()),
     }
 }
@@ -4159,12 +4043,81 @@ fn download_mime(filename: &str) -> &'static str {
     }
 }
 
-fn app_output_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
-        .join("output")
+/// Exports are generated here and then moved to the place the user chose.
+fn app_temp_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("yujie-reader-{}", std::process::id()))
+}
+
+/// Where earlier versions kept every export.
+fn legacy_output_dir() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.join("output"))
+}
+
+/// Earlier versions named exports `<title>_<hex>.pdf` or `.docx`.
+fn is_generated_export(name: &str) -> bool {
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let Some((title, suffix)) = stem.rsplit_once('_') else {
+        return false;
+    };
+    matches!(extension, "pdf" | "docx")
+        && !title.is_empty()
+        && (5..=12).contains(&suffix.len())
+        && suffix
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ('a'..='f').contains(&ch))
+}
+
+/// Deletes this run's temporary files and exports left in the old output folder.
+/// Anything else in that folder is kept.
+fn clean_exports(output: Option<&Path>) {
+    let _ = fs::remove_dir_all(app_temp_dir());
+    let Some(output) = output else { return };
+    let Ok(entries) = fs::read_dir(output) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+        if is_file && is_generated_export(&entry.file_name().to_string_lossy()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    // Succeeds only when nothing is left.
+    let _ = fs::remove_dir(output);
+}
+
+/// Removes temporary files left by a run that crashed more than a day ago.
+fn clean_stale_temp_dirs() {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let ours = entry
+            .file_name()
+            .to_string_lossy()
+            .strip_prefix("yujie-reader-")
+            .is_some_and(|id| !id.is_empty() && id.chars().all(|ch| ch.is_ascii_digit()));
+        let old = entry
+            .metadata()
+            .and_then(|data| data.modified())
+            .is_ok_and(|time| {
+                time.elapsed()
+                    .is_ok_and(|age| age > Duration::from_secs(24 * 60 * 60))
+            });
+        if ours && old {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Cleans up however the window was closed, including early returns.
+struct CleanExports;
+
+impl Drop for CleanExports {
+    fn drop(&mut self) {
+        clean_exports(legacy_output_dir().as_deref());
+    }
 }
 
 fn bind_server() -> Result<(TcpListener, u16), String> {
@@ -4213,6 +4166,9 @@ fn serve(listener: TcpListener, state: Arc<AppState>) {
     }
 }
 
+#[cfg(windows)]
+mod desktop;
+
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
 
@@ -4220,22 +4176,23 @@ fn main() -> Result<(), String> {
     windows_gui::enable_high_dpi();
 
     let state = Arc::new(AppState::load()?);
+    clean_stale_temp_dirs();
+    let _clean = CleanExports;
 
     if args.get(1).is_some_and(|arg| arg == "--generate-demo") {
         let output = args
             .get(2)
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("output/demo.pdf"));
+            .unwrap_or_else(|| PathBuf::from("demo.pdf"));
         let missing = generate_pdf(
             &state,
             DEMO_TEXT,
             &output,
             "Lesson 37 The Tea Rose",
-            "glittered=ˈɡlɪt.ərd=闪闪发光",
+            "",
             true,
             "P4",
             "zh-Hans",
-            "ipa-us",
             TextSizes::default_body(),
         )?;
         println!(
@@ -4252,6 +4209,11 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
 
+    #[cfg(target_os = "windows")]
+    if should_use_embedded_ui(&args) && profile::already_open(desktop::TITLE) {
+        return Ok(());
+    }
+
     let no_open = args.iter().any(|arg| arg == "--no-open");
     let (listener, port) = bind_server()?;
     let url = format!("http://127.0.0.1:{port}/");
@@ -4262,6 +4224,12 @@ fn main() -> Result<(), String> {
     if should_use_embedded_ui(&args) {
         let server_state = Arc::clone(&state);
         thread::spawn(move || serve(listener, server_state));
+        if !args.iter().any(|arg| arg == "--legacy-host") {
+            match desktop::run(&url) {
+                Ok(()) => return Ok(()),
+                Err(error) => eprintln!("CPUI: {error}"),
+            }
+        }
         if let Err(error) = windows_gui::run_webview(&url) {
             eprintln!("{error}");
             windows_gui::run_native(state)?;
@@ -4485,6 +4453,38 @@ mod windows_gui {
         fn UpdateWindow(hwnd: Hwnd) -> Bool;
     }
 
+    #[repr(C)]
+    struct OpenFileNameW {
+        size: Dword,
+        owner: Hwnd,
+        instance: Hinstance,
+        filter: *const u16,
+        custom_filter: *mut u16,
+        max_custom_filter: Dword,
+        filter_index: Dword,
+        file: *mut u16,
+        max_file: Dword,
+        file_title: *mut u16,
+        max_file_title: Dword,
+        initial_dir: *const u16,
+        title: *const u16,
+        flags: Dword,
+        file_offset: u16,
+        file_extension: u16,
+        default_extension: *const u16,
+        custom_data: Lparam,
+        hook: *mut c_void,
+        template_name: *const u16,
+        reserved: *mut c_void,
+        reserved_flags: Dword,
+        flags_ex: Dword,
+    }
+
+    #[link(name = "comdlg32")]
+    unsafe extern "system" {
+        fn GetSaveFileNameW(request: *mut OpenFileNameW) -> Bool;
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetModuleHandleW(lp_module_name: *const u16) -> Hinstance;
@@ -4514,7 +4514,6 @@ mod windows_gui {
         word_count: Hwnd,
         grade_combo: Hwnd,
         grade_help: Hwnd,
-        custom_edit: Hwnd,
         unknown_check: Hwnd,
         status: Hwnd,
         open_file_btn: Hwnd,
@@ -4531,7 +4530,6 @@ mod windows_gui {
                 word_count: null_mut(),
                 grade_combo: null_mut(),
                 grade_help: null_mut(),
-                custom_edit: null_mut(),
                 unknown_check: null_mut(),
                 status: null_mut(),
                 open_file_btn: null_mut(),
@@ -4705,18 +4703,10 @@ mod windows_gui {
             let webview = match WebViewBuilder::new()
                 .with_url(url)
                 .with_bounds(initial_bounds)
-                .with_initialization_script("window.__CIJING_DESKTOP__ = true;")
                 .with_initialization_script(responsive_script)
                 .with_clipboard(true)
                 .with_navigation_handler(move |candidate| {
                     candidate == "about:blank" || candidate.starts_with(&allowed_origin)
-                })
-                .with_ipc_handler(|request| {
-                    if request.body() == "open-output-folder" {
-                        let output_dir = app_output_dir();
-                        let _ = fs::create_dir_all(&output_dir);
-                        let _ = background_command("explorer").arg(output_dir).spawn();
-                    }
                 })
                 .build_as_child(&host)
             {
@@ -5083,33 +5073,6 @@ mod windows_gui {
         data.grade_help =
             unsafe { create_child(hwnd, "STATIC", "", WS_CHILD | WS_VISIBLE, 3006, font) };
 
-        unsafe {
-            create_child(
-                hwnd,
-                "STATIC",
-                "自定义标注词",
-                WS_CHILD | WS_VISIBLE,
-                3007,
-                font,
-            )
-        };
-        data.custom_edit = unsafe {
-            create_child(
-                hwnd,
-                "EDIT",
-                "",
-                WS_CHILD
-                    | WS_VISIBLE
-                    | WS_TABSTOP
-                    | WS_BORDER
-                    | ES_MULTILINE
-                    | ES_AUTOVSCROLL
-                    | ES_WANTRETURN
-                    | WS_VSCROLL,
-                3008,
-                font,
-            )
-        };
         data.unknown_check = unsafe {
             create_child(
                 hwnd,
@@ -5239,10 +5202,6 @@ mod windows_gui {
         unsafe { MoveWindow(data.grade_help, right_x, y, right_w, 44, 1) };
         y += 52;
 
-        unsafe { move_by_id(hwnd, 3007, right_x, y, right_w, label_h) };
-        y += label_h + 4;
-        unsafe { MoveWindow(data.custom_edit, right_x, y, right_w, 96, 1) };
-        y += 96 + gap;
         unsafe { MoveWindow(data.unknown_check, right_x, y, right_w, 38, 1) };
         y += 42;
 
@@ -5277,7 +5236,6 @@ mod windows_gui {
     unsafe fn insert_demo(data: &mut GuiData) {
         unsafe { set_text(data.title_edit, "Lesson 37 The Tea Rose") };
         unsafe { set_text(data.article_edit, DEMO_TEXT) };
-        unsafe { set_text(data.custom_edit, "glittered=ˈɡlɪt.ərd=闪闪发光") };
         let default_index = data
             .state
             .profiles
@@ -5293,7 +5251,6 @@ mod windows_gui {
     unsafe fn clear_all(data: &mut GuiData) {
         unsafe { set_text(data.title_edit, "") };
         unsafe { set_text(data.article_edit, "") };
-        unsafe { set_text(data.custom_edit, "") };
         unsafe { set_text(data.status, "已清空") };
         data.generated_path = None;
         unsafe { EnableWindow(data.open_file_btn, 0) };
@@ -5307,9 +5264,20 @@ mod windows_gui {
             unsafe { message(hwnd, "请先粘贴英文文章。", MB_ICONWARNING) };
             return;
         }
-        unsafe { set_text(data.status, "生成中...") };
         let title = unsafe { get_text(data.title_edit) };
-        let custom = unsafe { get_text(data.custom_edit) };
+        let suggested = format!(
+            "{}.pdf",
+            if title.trim().is_empty() {
+                "精读文章".to_string()
+            } else {
+                safe_title(&title)
+            }
+        );
+        let Some(output_path) = (unsafe { choose_pdf_path(hwnd, &suggested) }) else {
+            unsafe { set_text(data.status, "已取消导出") };
+            return;
+        };
+        unsafe { set_text(data.status, "生成中...") };
         let grade_index = unsafe { SendMessageW(data.grade_combo, CB_GETCURSEL, 0, 0) };
         let grade_index = if grade_index >= 0 {
             grade_index as usize
@@ -5324,27 +5292,15 @@ mod windows_gui {
             .unwrap_or_else(|| "P4".to_string());
         let annotate_unknown =
             unsafe { SendMessageW(data.unknown_check, BM_GETCHECK, 0, 0) as usize == BST_CHECKED };
-        let output_dir = app_output_dir();
-        let filename = format!(
-            "{}_{}.pdf",
-            safe_title(if title.trim().is_empty() {
-                "annotated_article"
-            } else {
-                &title
-            }),
-            unique_suffix()
-        );
-        let output_path = output_dir.join(filename);
         match generate_pdf(
             &data.state,
             &article,
             &output_path,
             &title,
-            &custom,
+            "",
             annotate_unknown,
             &grade_code,
             "zh-Hans",
-            "ipa-us",
             data.text_sizes(),
         ) {
             Ok(missing) => {
@@ -5434,12 +5390,46 @@ mod windows_gui {
         };
     }
 
-    fn app_output_dir() -> PathBuf {
-        std::env::current_exe()
-            .ok()
-            .and_then(|path| path.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
-            .join("output")
+    /// Shows the system save dialog. `None` when it was canceled.
+    unsafe fn choose_pdf_path(hwnd: Hwnd, suggested: &str) -> Option<PathBuf> {
+        let filter = wide("PDF 文件\0*.pdf\0");
+        let extension = wide("pdf");
+        let title = wide("选择保存位置");
+        let mut file = vec![0u16; 4096];
+        for (slot, unit) in file.iter_mut().zip(suggested.encode_utf16().take(200)) {
+            *slot = unit;
+        }
+        let mut request = OpenFileNameW {
+            size: std::mem::size_of::<OpenFileNameW>() as Dword,
+            owner: hwnd,
+            instance: null_mut(),
+            filter: filter.as_ptr(),
+            custom_filter: null_mut(),
+            max_custom_filter: 0,
+            filter_index: 1,
+            file: file.as_mut_ptr(),
+            max_file: file.len() as Dword,
+            file_title: null_mut(),
+            max_file_title: 0,
+            initial_dir: null(),
+            title: title.as_ptr(),
+            // Ask before replacing, require an existing folder, keep the working directory.
+            flags: 0x2 | 0x800 | 0x8,
+            file_offset: 0,
+            file_extension: 0,
+            default_extension: extension.as_ptr(),
+            custom_data: 0,
+            hook: null_mut(),
+            template_name: null(),
+            reserved: null_mut(),
+            reserved_flags: 0,
+            flags_ex: 0,
+        };
+        if unsafe { GetSaveFileNameW(&mut request) } == 0 {
+            return None;
+        }
+        let end = file.iter().position(|unit| *unit == 0)?;
+        Some(PathBuf::from(String::from_utf16_lossy(&file[..end])))
     }
 
     fn wide(text: &str) -> Vec<u16> {
@@ -5495,10 +5485,7 @@ mod tests {
                 .any(|window| window == b"YujieI18n")
         );
 
-        let (status, mime, body, _) = route_request(state(), "GET", "/ui-language-packs.js", "");
-        assert_eq!(status, 200);
-        assert_eq!(mime, "text/javascript; charset=utf-8");
-        assert_eq!(body, UI_LANGUAGE_PACKS_JS.as_bytes());
+        assert!(!INDEX_HTML.contains("ui-language-packs.js"));
     }
 
     #[test]
@@ -5531,14 +5518,6 @@ mod tests {
             "zh-Hans"
         );
         assert_eq!(
-            pronunciation_scheme(r#"{"pronunciationScheme":"none"}"#),
-            "none"
-        );
-        assert_eq!(
-            pronunciation_scheme(r#"{"pronunciationScheme":"unknown"}"#),
-            "ipa-us"
-        );
-        assert_eq!(
             builtin_translation_language("zh-Hant").as_deref(),
             Some("zh-TW")
         );
@@ -5567,52 +5546,15 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_target_translation_never_uses_chinese_or_leaks_script_details() {
-        let app_state = state();
-        {
-            let mut remote = app_state.remote_translation.lock().unwrap();
-            remote.cooldown_until = Some(Instant::now() + Duration::from_secs(60));
-            remote.in_flight = false;
-        }
-
-        let body = r#"{
-            "article":"The ubiquitous phenomenon bewildered everyone.",
-            "grade":"P1",
-            "targetLanguage":"es"
-        }"#;
-        let (status, payload) = handle_builtin_translate(app_state, body);
-
-        {
-            let mut remote = app_state.remote_translation.lock().unwrap();
-            remote.cooldown_until = None;
-            remote.in_flight = false;
-        }
-        assert_eq!(status, 200);
-        assert!(payload.contains("\"fallback\":true"));
-        assert!(payload.contains("\"warning\":\"在线翻译服务正在冷却"));
-        assert!(payload.contains("\"reason\":\"cooldown\""));
-        assert!(payload.contains("\"actualLanguage\":\"\""));
-        assert!(payload.contains("\"retryAfterMs\":"));
-        assert!(payload.contains("\"annotations\":\"\""));
-        assert!(!payload.contains("ECDICT"));
-        assert!(payload.contains("未混入中文释义"));
-        assert!(!payload.contains("translate.ps1"));
-        assert!(!payload.contains("AppData"));
-        assert!(!payload.contains("FullyQualifiedErrorId"));
-
-        {
-            let mut remote = app_state.remote_translation.lock().unwrap();
-            remote.cooldown_until = None;
-            remote.in_flight = true;
-        }
-        let (busy_status, busy_payload) = handle_builtin_translate(app_state, body);
-        {
-            let mut remote = app_state.remote_translation.lock().unwrap();
-            remote.in_flight = false;
-        }
-        assert_eq!(busy_status, 200);
-        assert!(busy_payload.contains("\"reason\":\"busy\""));
-        assert!(busy_payload.contains("\"retryAfterMs\":1500"));
+    fn legacy_translation_preferences_use_local_chinese() {
+        let body =
+            r#"{"article":"beautiful","word":"beautiful","grade":"P1","targetLanguage":"es"}"#;
+        let (_, dictionary) = handle_dictionary(state(), body);
+        assert!(dictionary.contains("美"), "{dictionary}");
+        let (_, preview) = handle_preview(state(), body);
+        assert!(preview.contains("美"), "{preview}");
+        let (_, translation) = handle_builtin_translate(state(), body);
+        assert!(translation.contains(r#""actualLanguage":"zh-Hans""#));
     }
 
     #[test]
@@ -5627,16 +5569,9 @@ mod tests {
 
     #[test]
     fn uses_only_embedded_ui_language_packs() {
-        let translation_options = INDEX_HTML
-            .split_once("id=\"translationLanguage\"")
-            .and_then(|(_, tail)| tail.split_once("</select>"))
-            .map(|(select, _)| select.matches("<option value=").count())
-            .unwrap_or_default();
-        assert_eq!(translation_options, 98);
-        for code in ["jv", "ps", "ku", "ht", "om", "ug"] {
-            assert!(INDEX_HTML.contains(&format!("<option value=\"{code}\">")));
-            assert!(I18N_JS.contains(&format!("{code}: [")));
-        }
+        assert!(!INDEX_HTML.contains("id=\"translationLanguage\""));
+        assert!(INDEX_HTML.contains("id=\"panSlider\""));
+        assert!(APP_JS.contains("targetLanguage: \"zh-Hans\""));
         assert!(
             INDEX_HTML.contains("id=\"previewCanvas\" class=\"preview-canvas\" data-i18n-skip")
         );
@@ -5651,31 +5586,12 @@ mod tests {
 
     #[test]
     fn uses_embedded_fast_language_switching_paths() {
-        let bundle_position = INDEX_HTML
-            .find("src=\"/ui-language-packs.js\"")
-            .expect("embedded language bundle should load");
-        let i18n_position = INDEX_HTML
-            .find("src=\"/i18n.js\"")
-            .expect("i18n runtime should load");
-        assert!(bundle_position < i18n_position);
-        assert!(UI_LANGUAGE_PACKS_JS.contains("\"version\":\"2-95eyir\""));
-        assert!(!UI_LANGUAGE_PACKS_JS.contains("\"packs\":{}"));
-        assert!(UI_LANGUAGE_PACKS_JS.contains("\"zh-Hant\":{"));
-        assert!(UI_LANGUAGE_PACKS_JS.contains("\"ny\":{"));
-        assert!(I18N_JS.contains("global.YujieUiLanguagePacks"));
+        assert!(!INDEX_HTML.contains("pronunciationScheme"));
+        assert!(I18N_JS.contains("Object.freeze([...BUILT_IN_LOCALES])"));
         assert!(I18N_JS.contains("exportCatalog"));
-        assert!(APP_JS.contains("const AUTO_TRANSLATION_CACHE_VERSION = 2"));
-        assert!(APP_JS.contains("const MAX_AUTO_TRANSLATION_CACHE_ENTRIES = 12"));
-        assert!(APP_JS.contains("translateAbortController"));
-        assert!(APP_JS.contains("findCachedAutoTranslations"));
-        assert!(APP_JS.contains("looksLikeChineseFallback"));
-        assert!(APP_JS.contains("actualLanguage"));
-        assert!(APP_JS.contains("未使用中文回退"));
-        assert!(!APP_JS.contains("transientTranslationFallbacks"));
-        assert!(!APP_JS.contains("select.disabled = true"));
+        assert!(!APP_JS.contains("/api/builtin-translate"));
         assert!(I18N_JS.contains("control.disabled = false"));
-        assert!(EDITOR_TOOLS_JS.contains("\"autoTranslationCache\""));
-        assert!(INDEX_HTML.contains("id=\"autoTranslationCache\""));
+        assert!(!EDITOR_TOOLS_JS.contains("autoTranslations"));
     }
 
     #[test]
@@ -5709,22 +5625,35 @@ mod tests {
     }
 
     #[test]
-    fn renders_every_enabled_pronunciation_scheme() {
-        let source = "ˈbjutəfəl";
-        let us = format_pronunciation(source, "ipa-us");
-        let uk = format_pronunciation(source, "ipa-uk");
-        let generic = format_pronunciation(source, "ipa");
-        let friendly = format_pronunciation(source, "target-friendly");
-        let syllable = format_pronunciation(source, "syllable");
-
-        for rendered in [&us, &uk, &generic, &friendly, &syllable] {
-            assert!(!rendered.is_empty());
+    fn unknown_words_are_reported_and_manual_annotations_ignored() {
+        let (_, missing) = handle_preview(
+            state(),
+            r#"{"article":"zzxcvbnm","grade":"P1","annotateUnknown":true}"#,
+        );
+        assert!(
+            missing.contains(r#""missingWords":["zzxcvbnm"]"#),
+            "{missing}"
+        );
+        // Manual annotations were removed, so a client cannot inject them any more.
+        let (_, ignored) = handle_preview(
+            state(),
+            r#"{"article":"zzxcvbnm","grade":"P1","annotateUnknown":true,"customWords":"zzxcvbnm=zɛd="}"#,
+        );
+        assert!(!ignored.contains("zɛd"), "{ignored}");
+        for removed in [
+            "customWords",
+            "vocabularyDialog",
+            "noteDialog",
+            "selectionBar",
+        ] {
+            assert!(!INDEX_HTML.contains(removed), "{removed}");
         }
-        assert_ne!(us, uk);
-        assert_ne!(us, friendly);
-        assert_ne!(us, syllable);
-        assert!(syllable.contains('·'));
-        assert_eq!(format_pronunciation(source, "none"), "");
+    }
+
+    #[test]
+    fn uses_ipa_even_with_legacy_preferences() {
+        assert_eq!(format_pronunciation("ˈwɔtɚ"), "(ˈwɔtər)");
+        assert_eq!(format_pronunciation(""), "");
     }
 
     #[test]
@@ -5740,7 +5669,7 @@ mod tests {
     }
 
     #[test]
-    fn non_chinese_preview_avoids_offline_chinese_and_can_hide_pronunciation() {
+    fn explicit_glosses_override_the_dictionary() {
         let body = r#"{
                 "article":"The glittered rose.",
                 "grade":"P4",
@@ -5757,11 +5686,6 @@ mod tests {
         let entry = lookup_entry(state(), "glittered", &mut lexicon, false, false)
             .expect("custom translation should override offline entries");
         assert_eq!(entry.zh, "destello");
-        let (status, payload) = handle_preview(state(), body);
-        assert_eq!(status, 200);
-        assert!(payload.contains("destello"), "{payload}");
-        assert!(!payload.contains("闪闪发光"));
-        assert!(!payload.contains("ˈɡlɪt"));
     }
 
     #[test]
@@ -5769,10 +5693,47 @@ mod tests {
         let sizes = text_sizes_from_json(
             r#"{"englishHps":100,"ipaHps":2,"lineHeight":9,"pageSize":"custom","customPageWidth":210,"customPageHeight":297}"#,
         );
-        assert_eq!(sizes.english_hps, 48);
-        assert_eq!(sizes.ipa_hps, 8);
+        assert_eq!(sizes.english_hps, 72);
+        assert_eq!(sizes.ipa_hps, 6);
         assert_eq!(sizes.line_height, 3.2);
         assert_eq!(page_size_twips(sizes.page_size), (11906, 16838));
+    }
+
+    #[test]
+    fn exports_landscape_margins_and_independent_annotation_sizes() {
+        let sizes = text_sizes_from_json(
+            r#"{"pageSize":"a4","orientation":"landscape","marginTop":10,"marginRight":15,"marginBottom":20,"marginLeft":25,"ipaHps":23,"zhHps":27}"#,
+        );
+        let html = printable_preview_html("<div class=\"preview-page\"></div>", sizes);
+        assert!(html.contains("size:297mm 210mm"));
+        assert!(html.contains("padding:10mm 15mm 20mm 25mm"));
+        assert!(html.contains("paginateArticle(document"));
+        let output = std::env::temp_dir().join(format!("layout-{}.docx", unique_suffix()));
+        generate_docx(
+            state(),
+            "glittered\n[[分页]]\nglittered",
+            &output,
+            "",
+            "",
+            true,
+            "P1",
+            "zh-Hans",
+            sizes,
+        )
+        .unwrap();
+        let bytes = fs::read(&output).unwrap();
+        let _ = fs::remove_file(output);
+        let xml = String::from_utf8_lossy(&bytes);
+        for expected in [
+            r#"w:orient="landscape""#,
+            r#"w:top="567" w:right="850" w:bottom="1134" w:left="1417""#,
+            r#"<w:sz w:val="23""#,
+            r#"<w:sz w:val="27""#,
+            "<w:pageBreakBefore/>",
+            "闪闪发光",
+        ] {
+            assert!(xml.contains(expected), "{expected}");
+        }
     }
 
     #[test]
@@ -5803,7 +5764,6 @@ mod tests {
                 annotate_unknown: true,
                 grade_code: "P4",
                 target_language: "zh-Hans",
-                pronunciation_scheme: "ipa-us",
             },
         )
         .expect("preview should render");
@@ -5822,13 +5782,39 @@ mod tests {
             true,
             "P4",
             "zh-Hans",
-            "ipa-us",
             TextSizes::default_body(),
         );
         assert!(result.is_ok());
         let metadata = fs::metadata(&output).expect("generated DOCX should exist");
         assert!(metadata.len() > 1_000);
         let _ = fs::remove_file(output);
+    }
+
+    #[test]
+    fn cleanup_removes_only_generated_exports() {
+        let output = std::env::temp_dir().join(format!("yujie-clean-{}", unique_suffix()));
+        fs::create_dir_all(&output).unwrap();
+        let generated = format!("Lesson_37_{}.pdf", unique_suffix());
+        for name in [
+            generated.as_str(),
+            "海龟_4bd5f9340001.docx",
+            "Lesson 37.pdf",
+            "Lesson_37.pdf",
+            "notes_4bd5f9340001.txt",
+        ] {
+            fs::write(output.join(name), "x").unwrap();
+        }
+        clean_exports(Some(&output));
+        let mut left: Vec<_> = fs::read_dir(&output)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let _ = fs::remove_dir_all(&output);
+        assert_eq!(
+            left,
+            ["Lesson 37.pdf", "Lesson_37.pdf", "notes_4bd5f9340001.txt"]
+        );
     }
 
     #[test]

@@ -9,8 +9,8 @@
   const MESSAGES = Object.freeze({
     "app.name": { "zh-CN": "语界精读", en: "语界精读 · Yujie Reader" },
     "app.description": {
-      "zh-CN": "语界精读——支持多语言翻译、智能注音与分级词汇标注的精读工具。",
-      en: "Yujie Reader — an intensive-reading tool with multilingual definitions, pronunciation guides, and level-based vocabulary annotation.",
+      "zh-CN": "语界精读——支持中文释义、国际音标与分级词汇标注的精读工具。",
+      en: "Yujie Reader — an intensive-reading tool with Chinese definitions, IPA, and level-based vocabulary support.",
     },
     "app.tagline": { "zh-CN": "在语境中，读懂世界", en: "Read the world through context" },
     "action.dark": { "zh-CN": "深色", en: "Dark" },
@@ -20,18 +20,14 @@
     "action.output": { "zh-CN": "输出", en: "Export" },
     "action.cancel": { "zh-CN": "取消", en: "Cancel" },
     "action.close": { "zh-CN": "关闭", en: "Close" },
-    "action.saveEntry": { "zh-CN": "保存词条", en: "Save entry" },
-    "action.saveAnnotation": { "zh-CN": "保存标注", en: "Save annotation" },
-    "action.saveAll": { "zh-CN": "保存全部", en: "Save all" },
+    "pronunciation.ipaOnly": { "zh-CN": "国际音标由内置词典生成", en: "IPA is provided by the built-in dictionary" },
+    "preview.page": { "zh-CN": "{count} 页", en: "{count} page" },
+    "preview.pages": { "zh-CN": "{count} 页", en: "{count} pages" },
     "action.restore": { "zh-CN": "恢复", en: "Restore" },
-    "download.docx": { "zh-CN": "下载 DOCX", en: "Download DOCX" },
-    "download.pdf": { "zh-CN": "下载 PDF", en: "Download PDF" },
-    "download.inProgress": { "zh-CN": "下载中...", en: "Downloading..." },
+    "download.docx": { "zh-CN": "导出 Word", en: "Export Word" },
+    "download.pdf": { "zh-CN": "导出 PDF", en: "Export PDF" },
+    "download.inProgress": { "zh-CN": "导出中…", en: "Exporting…" },
     "editor.heading": { "zh-CN": "英文文章", en: "English article" },
-    "editor.description": {
-      "zh-CN": "支持查找替换、草稿历史，以及选词、选句和段落批注。",
-      en: "Find and replace, browse draft history, and annotate words, sentences, or paragraphs.",
-    },
     "editor.toolbar": { "zh-CN": "文章编辑工具", en: "Article editing tools" },
     "editor.undo": { "zh-CN": "撤销", en: "Undo" },
     "editor.redo": { "zh-CN": "重做", en: "Redo" },
@@ -39,7 +35,6 @@
     "editor.history": { "zh-CN": "历史", en: "History" },
     "editor.cleanup": { "zh-CN": "清理格式", en: "Clean formatting" },
     "editor.normalize": { "zh-CN": "英文规范", en: "Normalize English" },
-    "editor.vocabulary": { "zh-CN": "词汇管理", en: "Vocabulary" },
     "editor.findText": { "zh-CN": "查找内容", en: "Find text" },
     "editor.replaceText": { "zh-CN": "替换内容", en: "Replacement text" },
     "editor.replaceWith": { "zh-CN": "替换为", en: "Replace with" },
@@ -48,42 +43,32 @@
     "editor.replace": { "zh-CN": "替换", en: "Replace" },
     "editor.replaceAll": { "zh-CN": "全部替换", en: "Replace all" },
     "editor.closeFind": { "zh-CN": "关闭查找", en: "Close find" },
-    "editor.selection": { "zh-CN": "已选择文本", en: "Text selected" },
-    "editor.entry": { "zh-CN": "词条", en: "Word entry" },
     "editor.dictionary": { "zh-CN": "词典", en: "Dictionary" },
-    "editor.sentenceAnalysis": { "zh-CN": "句子解析", en: "Analyze sentence" },
-    "editor.paragraphNote": { "zh-CN": "段落批注", en: "Annotate paragraph" },
-    "editor.highlight": { "zh-CN": "高亮", en: "Highlight" },
     "editor.placeholder": { "zh-CN": "在此粘贴英文文章…", en: "Paste an English article here…" },
-    "editor.resetHeight": { "zh-CN": "恢复输入框高度", en: "Reset editor height" },
     "editor.waiting": { "zh-CN": "等待编辑", en: "Waiting for edits" },
     "editor.saving": { "zh-CN": "正在保存…", en: "Saving…" },
     "editor.saved": { "zh-CN": "草稿已保存", en: "Draft saved" },
-    "editor.wordCount": { "zh-CN": "{count} words", en: "{count} words" },
+    "editor.wordCount": { "zh-CN": "{count} 词", en: "{count} words" },
     "editor.stats": {
       "zh-CN": "{words} 词 · {sentences} 句 · {paragraphs} 段 · {minutes} 分钟",
-      en: "{words} words · {sentences} sentences · {paragraphs} paragraphs · {minutes} min",
+      en: "{words} words · {sentences} sent. · {paragraphs} para. · {minutes} min",
     },
     "editor.autoSaved": { "zh-CN": "已自动保存 {time}", en: "Autosaved at {time}" },
     "editor.saveFailed": { "zh-CN": "草稿保存失败", en: "Could not save draft" },
     "editor.restored": { "zh-CN": "已恢复草稿", en: "Draft restored" },
-    "preview.heading": { "zh-CN": "标注预览", en: "Annotated preview" },
-    "preview.description": {
-      "zh-CN": "预览会跟随编辑栏同步更新，DOCX / PDF 保持同样排版。",
-      en: "The preview updates with the editor; DOCX and PDF use the same layout.",
-    },
+    "preview.heading": { "zh-CN": "预览", en: "Preview" },
     "preview.waiting": { "zh-CN": "等待文章", en: "Waiting for an article" },
     "preview.toolbar": { "zh-CN": "预览缩放工具", en: "Preview zoom controls" },
     "preview.zoomOut": { "zh-CN": "缩小预览", en: "Zoom out" },
     "preview.zoomIn": { "zh-CN": "放大预览", en: "Zoom in" },
     "preview.resetZoom": { "zh-CN": "恢复 100%", en: "Reset to 100%" },
-    "preview.fit": { "zh-CN": "适合宽度", en: "Fit to width" },
+    "preview.fit": { "zh-CN": "适合宽度", en: "Fit width" },
     "preview.currentZoom": {
       "zh-CN": "当前预览缩放 {percent}%，点击恢复 100%",
       en: "Preview zoom is {percent}%; click to reset to 100%",
     },
-    "preview.focus": { "zh-CN": "放大查看", en: "Focus view" },
-    "preview.exitFocus": { "zh-CN": "退出放大", en: "Exit focus view" },
+    "preview.focus": { "zh-CN": "全屏预览", en: "Full screen" },
+    "preview.exitFocus": { "zh-CN": "退出全屏", en: "Exit full screen" },
     "preview.empty": {
       "zh-CN": "粘贴英文文章后自动生成预览",
       en: "Paste an English article to generate a preview automatically",
@@ -113,16 +98,6 @@
     "settings.title": { "zh-CN": "标题", en: "Title" },
     "settings.grade": { "zh-CN": "学生年级", en: "Student grade" },
     "settings.loadingGrades": { "zh-CN": "正在读取年级配置...", en: "Loading grade profiles..." },
-    "settings.customWords": { "zh-CN": "自定义标注词", en: "Custom vocabulary" },
-    "settings.annotations": { "zh-CN": "标注记录", en: "Annotations" },
-    "settings.noAnnotations": {
-      "zh-CN": "选择单词、句子或段落后即可添加标注。",
-      en: "Select a word, sentence, or paragraph to add an annotation.",
-    },
-    "settings.recordUnknown": {
-      "zh-CN": "记录词典未收录词（正文不显示占位符）",
-      en: "Record words missing from the dictionary (no placeholders in the article)",
-    },
     "settings.offlineMode": {
       "zh-CN": "软件界面语言包已内置，可离线即时切换；释义与注音由本地词库生成。",
       en: "Interface language packs are built in for instant offline switching; definitions and pronunciation are generated from the local dictionary.",
@@ -149,7 +124,7 @@
       "zh-CN": "注音方式已更新，本地预览已刷新",
       en: "Pronunciation updated; the local preview has refreshed",
     },
-    "translation.button": { "zh-CN": "更新多语释义", en: "Update definitions" },
+    "translation.button": { "zh-CN": "重试", en: "Retry" },
     "translation.translating": { "zh-CN": "翻译中...", en: "Translating..." },
     "translation.chineseNote": {
       "zh-CN": "简体中文释义使用内置词典；{pronunciation}。",
@@ -168,8 +143,8 @@
       en: "Switched to {language}; translation will start automatically",
     },
     "translation.chineseStatus": {
-      "zh-CN": "简体中文使用内置词典，无需自动翻译。",
-      en: "Simplified Chinese uses the built-in dictionary; no automatic translation is needed.",
+      "zh-CN": "离线词典已就绪",
+      en: "Offline dictionary ready",
     },
     "translation.waitingForArticle": {
       "zh-CN": "输入英文文章后将自动使用内置翻译。",
@@ -197,13 +172,12 @@
       en: "Pronunciation was filled in; no built-in definition was found for the current target language.",
     },
     "dictionary.notFound": {
-      "zh-CN": "内置词典暂未收录，可手动填写释义。",
-      en: "Not found in the built-in dictionary; you can enter a definition manually.",
+      "zh-CN": "内置词典暂未收录这个词。",
+      en: "Not found in the built-in dictionary.",
     },
     "result.generated": { "zh-CN": "文件已生成", en: "File generated" },
     "result.downloadStarted": { "zh-CN": "文件已开始下载。", en: "The download has started." },
     "dictionary.loading": { "zh-CN": "正在查询本地词典…", en: "Searching the local dictionary…" },
-    "dictionary.add": { "zh-CN": "加入词汇标注", en: "Add vocabulary annotation" },
     "dictionary.close": { "zh-CN": "关闭词典", en: "Close dictionary" },
     "dictionary.completed": {
       "zh-CN": "已从本地词典补全",
@@ -214,50 +188,6 @@
       en: "No definition is available in the current target language",
     },
     "dictionary.failed": { "zh-CN": "词典查询失败", en: "Dictionary lookup failed" },
-    "annotation.noNote": { "zh-CN": "无附加备注", en: "No additional notes" },
-    "annotation.delete": { "zh-CN": "删除标注", en: "Delete annotation" },
-    "annotation.kind.highlight": { "zh-CN": "高亮", en: "Highlight" },
-    "annotation.kind.word": { "zh-CN": "生词", en: "New word" },
-    "annotation.kind.important": { "zh-CN": "重点词", en: "Key word" },
-    "annotation.kind.ignore": { "zh-CN": "忽略词", en: "Ignored word" },
-    "annotation.kind.grammar": { "zh-CN": "语法解析", en: "Grammar analysis" },
-    "annotation.kind.pattern": { "zh-CN": "句型结构", en: "Sentence pattern" },
-    "annotation.kind.complex": { "zh-CN": "长难句", en: "Complex sentence" },
-    "annotation.kind.teacher": { "zh-CN": "教师批注", en: "Teacher note" },
-    "annotation.kind.tip": { "zh-CN": "学习提示", en: "Study tip" },
-    "wordDialog.heading": { "zh-CN": "词汇标注", en: "Vocabulary annotation" },
-    "wordDialog.description": {
-      "zh-CN": "注音和目标语释义会同步到自定义词表与输出预览。",
-      en: "Pronunciation and target-language definitions are synced to custom vocabulary and the export preview.",
-    },
-    "wordDialog.word": { "zh-CN": "单词", en: "Word" },
-    "wordDialog.type": { "zh-CN": "标注类型", en: "Annotation type" },
-    "wordDialog.new": { "zh-CN": "生词", en: "New word" },
-    "wordDialog.important": { "zh-CN": "重点词", en: "Key word" },
-    "wordDialog.ignore": { "zh-CN": "忽略标注", en: "Ignore" },
-    "wordDialog.ipa": { "zh-CN": "音标", en: "Pronunciation" },
-    "wordDialog.definition": { "zh-CN": "目标语释义", en: "Target-language definition" },
-    "wordDialog.definitionPlaceholder": {
-      "zh-CN": "当前语境中的释义",
-      en: "Meaning in the current context",
-    },
-    "wordDialog.color": { "zh-CN": "高亮颜色", en: "Highlight color" },
-    "wordDialog.note": { "zh-CN": "学习备注", en: "Study notes" },
-    "wordDialog.notePlaceholder": {
-      "zh-CN": "词形、搭配或易错点",
-      en: "Word forms, collocations, or common pitfalls",
-    },
-    "noteDialog.heading": { "zh-CN": "添加解析", en: "Add analysis" },
-    "noteDialog.grammar": { "zh-CN": "语法解析", en: "Grammar analysis" },
-    "noteDialog.pattern": { "zh-CN": "句型结构", en: "Sentence pattern" },
-    "noteDialog.complex": { "zh-CN": "长难句", en: "Complex sentence" },
-    "noteDialog.teacher": { "zh-CN": "教师批注", en: "Teacher note" },
-    "noteDialog.tip": { "zh-CN": "学习提示", en: "Study tip" },
-    "noteDialog.content": { "zh-CN": "解析或批注", en: "Analysis or note" },
-    "noteDialog.placeholder": {
-      "zh-CN": "输入语法说明、句型结构或学习建议",
-      en: "Enter a grammar explanation, sentence pattern, or study suggestion",
-    },
     "history.heading": { "zh-CN": "草稿历史", en: "Draft history" },
     "history.description": {
       "zh-CN": "自动保留最近 20 个版本。",
@@ -269,19 +199,6 @@
     },
     "history.untitled": { "zh-CN": "未命名文章", en: "Untitled article" },
     "history.blank": { "zh-CN": "空白草稿", en: "Blank draft" },
-    "vocabulary.heading": { "zh-CN": "批量词汇管理", en: "Vocabulary manager" },
-    "vocabulary.description": {
-      "zh-CN": "统一编辑生词、重点词和忽略词。",
-      en: "Edit new, key, and ignored words in one place.",
-    },
-    "vocabulary.definition": { "zh-CN": "释义", en: "Definition" },
-    "vocabulary.type": { "zh-CN": "类型", en: "Type" },
-    "vocabulary.add": { "zh-CN": "＋ 添加词条", en: "＋ Add entry" },
-    "color.yellow": { "zh-CN": "黄色", en: "Yellow" },
-    "color.orange": { "zh-CN": "橙色", en: "Orange" },
-    "color.green": { "zh-CN": "绿色", en: "Green" },
-    "color.blue": { "zh-CN": "蓝色", en: "Blue" },
-    "color.pink": { "zh-CN": "粉色", en: "Pink" },
   });
 
   const SUPPLEMENTAL_MESSAGES = Object.freeze({
@@ -332,8 +249,8 @@
     },
     "grade.H1.label": { "zh-CN": "高中1年级", en: "High School 1" },
     "grade.H1.note": {
-      "zh-CN": "面向高中阅读，只标学术词、文学难词和自定义词。",
-      en: "Focuses on academic, literary, and custom vocabulary.",
+      "zh-CN": "面向高中阅读，只标学术词和文学难词。",
+      en: "Focuses on academic and literary vocabulary.",
     },
     "grade.H2.label": { "zh-CN": "高中2年级", en: "High School 2" },
     "grade.H2.note": {
@@ -378,8 +295,8 @@
       en: "{format} generated",
     },
     "output.savedDesktop": {
-      "zh-CN": "{filename} 已保存到软件目录的 output 文件夹，点击此处打开。",
-      en: "{filename} was saved to the app's output folder. Click here to open it.",
+      "zh-CN": "已保存到 {path}",
+      en: "Saved to {path}",
     },
     "output.downloadStarted": {
       "zh-CN": "已开始下载 {filename}。",
@@ -408,25 +325,46 @@
   });
 
   const EXTRA_TEXT_PAIRS = [
-    ["0 词 · 0 句 · 0 段 · 0 分钟", "0 words · 0 sentences · 0 paragraphs · 0 minutes"],
+    ["已取消导出", "Export canceled"],
+    ["自动版本", "Autosaved version"],
+    ["载入演示前", "Before loading the demo"],
+    ["清空前", "Before starting a new article"],
+    ["恢复前", "Before restoring"],
+    ["全部替换前", "Before replacing all"],
+    ["格式清理前", "Before cleaning formatting"],
+    ["英文规范前", "Before normalizing English"],
+    ["阅读", "Reading"],
+    ["排版", "Layout"],
+    ["纸张", "Paper"],
+    ["设置", "Settings"],
+    ["字体细节", "Font details"],
+    ["页面设置", "Page setup"],
+    ["可直接打开文件，或查看所在文件夹。", "Open the file or show it in its folder."],
+    ["当前文章将保留在历史中。确定新建吗？", "Your current article will stay in History. Start a new article?"],
+    ["最近的修改未保存。请返回编辑器复制文章，或稍后再试。", "Recent changes were not saved. Return to the editor to copy your article or try again later."],
+    ["放弃修改并关闭", "Discard changes and close"], ["返回编辑器", "Return to editor"],
+    ["简体中文释义 · 离线词典", "Simplified Chinese definitions · Offline dictionary"],
+    ["向左滚动", "Scroll left"], ["向右滚动", "Scroll right"], ["水平滚动", "Horizontal scroll"],
+    ["页码","Page"], ["显示页边距辅助线","Show margin guides"], ["结合文章选释义","Definitions that fit the article"],
+    ["新建文章","New article"], ["打印","Print"], ["整理文章","Tidy"], 
+    ["阅读设置","Reading"],
+    ["排版设置","Layout"], ["排版模板","Layout preset"], ["紧凑排版","Compact"], ["标准精读","Standard"],
+    ["大字阅读","Large"], ["超大字体","Extra large"], ["高级字体设置","Advanced typography"],
+    ["纸张设置","Paper"], ["恢复默认排版","Reset layout"],
+    ["定位原文","Locate text"], ["跳转页码","Go to page"], 
+    ["打开文件","Open file"], ["打开文件夹","Open folder"],
+    ["整体字号", "Font scale"], ["页面方向", "Orientation"], ["纵向", "Portrait"], ["横向", "Landscape"],
+    ["页边距（毫米）", "Margins (mm)"], ["普通 · 20 mm", "Normal · 20 mm"], ["窄 · 10 mm", "Narrow · 10 mm"], ["宽 · 30 mm", "Wide · 30 mm"],
+    ["上", "Top"], ["下", "Bottom"], ["左", "Left"], ["右", "Right"], ["段前分页", "Page break"],
+    ["在光标所在段落前分页，删除独立的 [[分页]] 行即可取消", "Start this paragraph on a new page. Delete the [[分页]] line to undo."],
+    ["0 词 · 0 句 · 0 段 · 0 分钟", "0 words · 0 sent. · 0 para. · 0 min"],
     ["撤销 Ctrl+Z", "Undo Ctrl+Z"],
     ["重做 Ctrl+Y", "Redo Ctrl+Y"],
     ["查找 Ctrl+F", "Find Ctrl+F"],
-    ["黄色高亮", "Yellow highlight"],
-    ["绿色高亮", "Green highlight"],
-    ["蓝色高亮", "Blue highlight"],
-    ["粉色高亮", "Pink highlight"],
-    ["橙色高亮", "Orange highlight"],
-    ["调整英文文章和标注预览的宽度", "Resize the article and preview panes"],
-    ["调整标注预览和编辑栏的宽度", "Resize the preview and settings panes"],
-    ["例如：Lesson 37 The Tea Rose", "For example: Lesson 37 The Tea Rose"],
-    ["glittered stood\nglittered=ˈɡlɪt.ərd=当前语境释义", "glittered stood\nglittered=ˈɡlɪt.ərd=meaning in context"],
-    ["例如：ˈɡlɪt.ərd", "For example: ˈɡlɪt.ərd"],
+    ["调整文章和预览的宽度", "Resize the article and preview panes"],
+    ["标题，例如：Lesson 37 The Tea Rose", "Title, for example: Lesson 37 The Tea Rose"],
     ["关闭", "Close"],
-    ["删除标注", "Delete annotation"],
-    ["删除词条", "Delete entry"],
     ["删除历史版本", "Delete history version"],
-    ["无附加备注", "No additional notes"],
     ["尚未生成历史版本。继续编辑后会自动保存。", "No history yet. A version will be saved as you continue editing."],
     ["未命名文章", "Untitled article"],
     ["空白草稿", "Blank draft"],
@@ -434,11 +372,9 @@
     ["已清空", "Cleared"],
     ["已插入演示文本", "Demo text inserted"],
     ["已恢复默认栏宽", "Default pane widths restored"],
-    ["已恢复输入框高度", "Editor height restored"],
     ["页面初始化失败", "Page initialization failed"],
     ["编辑工具加载失败", "Editor tools failed to load"],
     ["简体中文", "Simplified Chinese"],
-    ["忽略", "Ignore"],
     ["未找到", "No matches"],
     ["当前文本无需调整", "No changes are needed"],
     ["草稿保存失败", "Could not save the draft"],
@@ -447,22 +383,12 @@
     ["格式清理", "Format cleanup"],
     ["生成中...", "Generating..."],
     ["查询中...", "Searching..."],
-    ["本地词典暂未收录，可加入词汇标注后手动填写。", "Not found in the local dictionary. Add a vocabulary annotation to enter it manually."],
     ["词典中暂无中文释义", "No Chinese definition is available in the dictionary"],
     ["词典查询失败", "Dictionary lookup failed"],
     ["内置翻译暂未返回可用释义，请检查网络后重试。", "No definitions were returned. Check your internet connection and try again."],
     ["内置翻译请求超时，请检查网络后重试。", "Translation timed out. Check your internet connection and try again."],
     ["所选语言暂不受内置翻译支持。", "The selected language is not currently supported by built-in translation."],
-    ["请先选择一个英文单词", "Select an English word first"],
-    ["请先选择需要高亮的内容", "Select text to highlight first"],
-    ["已添加高亮", "Highlight added"],
-    ["已设为忽略词", "Marked as ignored"],
-    ["词汇标注已保存", "Vocabulary annotation saved"],
-    ["解析或批注已保存", "Analysis or note saved"],
-    ["添加段落批注", "Add paragraph note"],
-    ["添加句子解析", "Add sentence analysis"],
   ];
-
   const ATTRIBUTE_PAIRS = [
     ["文章编辑工具", "Article editing tools"],
     ["关闭查找", "Close find"],
@@ -470,26 +396,14 @@
     ["缩小预览", "Zoom out"],
     ["放大预览", "Zoom in"],
     ["恢复 100%", "Reset to 100%"],
-    ["调整英文文章和标注预览的宽度", "Resize the article and preview panes"],
-    ["调整标注预览和编辑栏的宽度", "Resize the preview and settings panes"],
+    ["调整文章和预览的宽度", "Resize the article and preview panes"],
     ["关闭词典", "Close dictionary"],
     ["关闭", "Close"],
-    ["黄色高亮", "Yellow highlight"],
-    ["绿色高亮", "Green highlight"],
-    ["蓝色高亮", "Blue highlight"],
-    ["粉色高亮", "Pink highlight"],
-    ["橙色高亮", "Orange highlight"],
     ["查找内容", "Find text"],
     ["替换为", "Replace with"],
     ["Paste English article here...", "Paste an English article here…"],
-    ["例如：Lesson 37 The Tea Rose", "For example: Lesson 37 The Tea Rose"],
-    ["例如：ˈɡlɪt.ərd", "For example: ˈɡlɪt.ərd"],
-    ["当前语境中的释义", "Meaning in the current context"],
-    ["词形、搭配或易错点", "Word forms, collocations, or common pitfalls"],
-    ["输入语法说明、句型结构或学习建议", "Enter a grammar explanation, sentence pattern, or study suggestion"],
-    ["glittered stood\nglittered=ˈɡlɪt.ərd=当前语境释义", "glittered stood\nglittered=ˈɡlɪt.ərd=meaning in context"],
+    ["标题，例如：Lesson 37 The Tea Rose", "Title, for example: Lesson 37 The Tea Rose"],
   ];
-
   const LANGUAGE_GROUPS = Object.freeze({
     "常用语言": "Common languages",
     "东亚、东南亚与太平洋": "East Asia, Southeast Asia & Pacific",
@@ -650,26 +564,10 @@
   }
 
   const CATALOG_VERSION = `2-${catalogHash(englishCatalog)}`;
-  const bundledLanguagePacks =
-    global.YujieUiLanguagePacks &&
-    String(global.YujieUiLanguagePacks.version || "") === CATALOG_VERSION &&
-    global.YujieUiLanguagePacks.packs &&
-    typeof global.YujieUiLanguagePacks.packs === "object"
-      ? global.YujieUiLanguagePacks.packs
-      : {};
-  const SUPPORTED_LOCALES = Object.freeze([
-    "zh-Hans",
-    "en",
-    ...ALL_LOCALES.filter(
-      (locale) =>
-        !BUILT_IN_LOCALES.has(locale) &&
-        Object.prototype.hasOwnProperty.call(bundledLanguagePacks, locale),
-    ),
-  ]);
+  const SUPPORTED_LOCALES = Object.freeze([...BUILT_IN_LOCALES]);
   const localeByLowerCase = new Map(
     SUPPORTED_LOCALES.map((locale) => [locale.toLowerCase(), locale]),
   );
-  const supportedLocaleSet = new Set(SUPPORTED_LOCALES);
   const catalogs = new Map([
     ["zh-Hans", chineseCatalog],
     ["en", englishCatalog],
@@ -953,79 +851,8 @@
     });
   }
 
-  function nativeLocaleName(locale) {
-    const labels = LANGUAGE_OPTIONS[locale];
-    if (!labels) return locale;
-    return labels[0].split("·")[0].trim();
-  }
-
-  function populateLocaleControls(root, locale) {
-    if (!root.querySelectorAll) return;
-    const documentRoot = root.nodeType === 9 ? root : root.ownerDocument;
-    const sourceSelect = documentRoot?.querySelector("#translationLanguage");
-    const controls = [];
-    if (
-      root.nodeType === 1 &&
-      root.matches("#uiLanguage, #uiLocale, #softwareLanguage, [data-ui-locale]")
-    ) {
-      controls.push(root);
-    }
-    controls.push(
-      ...root.querySelectorAll(
-        "#uiLanguage, #uiLocale, #softwareLanguage, [data-ui-locale]",
-      ),
-    );
-
-    controls.forEach((control) => {
-      if (control.tagName !== "SELECT") {
-        return;
-      }
-      if (control.dataset.uiCatalogVersion === CATALOG_VERSION) {
-        control.value = currentLocale;
-        return;
-      }
-
-      const fragment = documentRoot.createDocumentFragment();
-      const included = new Set();
-      if (sourceSelect) {
-        Array.from(sourceSelect.children).forEach((sourceGroup) => {
-          if (sourceGroup.tagName !== "OPTGROUP") return;
-          const group = documentRoot.createElement("optgroup");
-          const chineseLabel = sourceGroup.getAttribute("label") || "";
-          const groupKey =
-            sourceGroup.dataset.i18nGroupKey || resolveCatalogKey(chineseLabel) || "";
-          if (groupKey) group.dataset.i18nGroupKey = groupKey;
-          group.label = groupKey
-            ? resolveMessage(groupKey, locale)
-            : locale === "zh-Hans"
-              ? chineseLabel
-              : LANGUAGE_GROUPS[chineseLabel] || chineseLabel;
-          Array.from(sourceGroup.children).forEach((sourceOption) => {
-            const code = sourceOption.value;
-            if (!LANGUAGE_OPTIONS[code] || !supportedLocaleSet.has(code)) return;
-            const option = documentRoot.createElement("option");
-            option.value = code;
-            option.textContent = nativeLocaleName(code);
-            group.appendChild(option);
-            included.add(code);
-          });
-          if (group.children.length) fragment.appendChild(group);
-        });
-      }
-      if (included.size !== SUPPORTED_LOCALES.length) {
-        const group = documentRoot.createElement("optgroup");
-        group.label = locale === "zh-Hans" ? "其他语言" : "Other languages";
-        SUPPORTED_LOCALES.forEach((code) => {
-          if (included.has(code)) return;
-          const option = documentRoot.createElement("option");
-          option.value = code;
-          option.textContent = nativeLocaleName(code);
-          group.appendChild(option);
-        });
-        fragment.appendChild(group);
-      }
-      control.replaceChildren(fragment);
-      control.dataset.uiCatalogVersion = CATALOG_VERSION;
+  function populateLocaleControls(root) {
+    root.querySelectorAll?.("[data-ui-locale]").forEach(control => {
       control.value = currentLocale;
     });
   }

@@ -1,0 +1,150 @@
+# 组	单词	可接受的释义（正则）	例句。dev 用于调整规则，test 只用于最后评分。
+dev	bank	岸|堤	The bank of the river was covered in grass.
+dev	bank	银行	She put her money in the bank.
+dev	address	解决|处理|应对|对付	They had to address the problem before winter.
+dev	address	地址|住址	Please write your address on the envelope.
+dev	straightforward	简单|明了|易懂|直接|明确	The instructions were straightforward and easy to follow.
+dev	photographed	拍|摄|照相	She photographed the birds from a small boat.
+dev	sat	坐	He sat on the bank and fished.
+dev	current	水流|流|潮	The current was strong near the bridge.
+dev	current	当前|目前|现在|现行	The current president gave a speech.
+dev	present	礼物|礼品	He gave his mother a birthday present.
+dev	present	出席|在场|到场	Only ten students were present at the meeting.
+dev	light	轻	The box was light enough for a child to carry.
+dev	light	光|灯	The light from the lamp filled the room.
+dev	spring	春	The flowers bloom every spring.
+dev	spring	泉	They drank cold water from a mountain spring.
+dev	fair	公平|公正	The judge made a fair decision.
+dev	fair	集市|市集|展览|游乐|庙会|博览	We rode the big wheel at the county fair.
+dev	left	离开|出发|动身|离去	The train left the station at noon.
+dev	saw	看|见	I saw a whale from the deck.
+dev	found	找到|发现	The boy found a coin in the sand.
+dev	branch	分支|分行|分店|分部	The company opened a new branch in Paris.
+dev	branch	树枝|枝	A bird sat on the branch of the old tree.
+dev	launched	发射	The rocket was launched into space.
+dev	bear	忍|承受|容忍|受	She could not bear the pain any longer.
+dev	glittered	闪|发光	The snow glittered in the sun.
+dev	match	火柴	He struck a match and lit the candle.
+dev	match	比赛	Our team won the football match.
+dev	around	周围|四周|围绕|环绕	The children sat around the fire.
+test	watch	手表|表	He looked at his watch and hurried home.
+test	watch	看|观	We watch the stars at night.
+test	park	停	You cannot park the car here.
+test	park	公园	The children played in the park.
+test	kind	种|类	This kind of fish lives in deep water.
+test	kind	善|和蔼|友好|亲切|仁慈	The nurse was kind to the old man.
+test	rock	岩|石	The ship hit a rock and sank.
+test	rock	摇	She began to rock the baby to sleep.
+test	plant	工厂	My father works at a car plant.
+test	plant	种|栽	Farmers plant rice in the spring.
+test	fell	落|掉|跌|降	An apple fell from the tree.
+test	felt	感|觉	She felt sad when her friend moved away.
+test	wound	伤	The soldier had a deep wound in his leg.
+test	lead	带|领|引导|率	The guide will lead us through the forest.
+test	lead	铅	The old pipes were made of lead.
+test	mean	刻薄|卑鄙|吝|恶|不善	The mean boy pushed his little sister.
+test	mean	意思|表示|意味	What does this word mean?
+test	last	持续|延续|维持	The storm will last for three days.
+test	last	最后|末	He was the last person to leave.
+test	charge	收费|要价|索|收取	The hotel does not charge for breakfast.
+test	character	人物|角色	The main character in the story is a young girl.
+test	board	上船|登|上车|上飞机|乘	Passengers may now board the plane.
+test	board	板	The teacher wrote the date on the board.
+test	bark	吠|叫	The dogs bark at strangers.
+test	bark	树皮	The bark of the tree was rough and dry.
+test	scale	鳞	The fish lost a scale from its side.
+test	raised	饲养|养|抚养	They raised chickens on their farm.
+test	raised	举|抬|提	The student raised her hand to ask a question.
+test	leaves	叶	The leaves turned red in autumn.
+test	leaves	离开|出发	The bus leaves at seven every morning.
+test	school	鱼群|群	A school of fish swam past the diver.
+test	patient	病人|患者	The doctor visited each patient in the hospital.
+test	patient	耐心|忍耐	Be patient and wait for your turn.
+test	shed	棚	He kept his tools in the garden shed.
+test	shed	脱|流|落	Snakes shed their skin several times a year.
+test	settled	定居|安家	The family settled in a small village.
+test	well	井	They pulled water from the well.
+test	minute	微小|细小|极小	The insect is so minute that you need a lens to see it.
+test	sentence	判|刑	The judge gave him a long prison sentence.
+test	subject	科目|学科	Math is my favorite subject at school.
+# fresh 在词表和规则写好之后才编写，用来估计对新文章的准确率。看过结果后不要再用它当作公平评分。
+fresh	stole	偷	The fox stole a chicken from the farmer.
+fresh	bright	明亮|鲜|亮	The bright moon shone over the lake.
+fresh	crossed	穿|过|渡|越	They crossed the desert on camels.
+fresh	desert	沙漠|荒漠	They crossed the desert on camels.
+fresh	hatched	孵	The eggs hatched after three weeks.
+fresh	shell	壳	The turtle hid inside its shell.
+fresh	polished	擦|磨|抛光	He polished the old silver lamp until it shone.
+fresh	carved	雕|刻	The artist carved a horse out of wood.
+fresh	delicate	精致|精美|纤|脆弱|易碎|娇	She held the delicate glass bird carefully.
+fresh	spread	传|蔓延|扩|散	The news spread quickly through the village.
+fresh	spread	涂|抹|敷	She spread butter on the warm bread.
+fresh	crop	庄稼|作物|收成	The farmers lost their whole crop in the flood.
+fresh	flood	洪水|水灾	The farmers lost their whole crop in the flood.
+fresh	trap	陷阱|夹|捕	The mouse was caught in a trap.
+fresh	tide	潮	The tide washed the boat onto the sand.
+fresh	washed	冲|洗	The tide washed the boat onto the sand.
+fresh	hollow	空	The owl lived in a hollow tree.
+fresh	lap	膝|大腿	The cat slept on her lap.
+fresh	fine	细|纤	The beach was covered in fine white sand.
+fresh	spoke	说|讲	The old man spoke in a low voice.
+fresh	custom	习俗|风俗|惯	It is the custom to take off your shoes.
+fresh	stuck	卡|粘|陷|困|刺	The truck was stuck in the mud.
+fresh	shallow	浅	Children can swim in the shallow water.
+fresh	hunt	猎|捕|寻	Lions hunt at night.
+fresh	coat	毛|皮	The dog has a thick brown coat.
+fresh	coat	外套|大衣|上衣	He put on his coat and went outside.
+fresh	struck	击|打|撞|敲	Lightning struck the tall tower.
+fresh	issue	期|号|刊	The latest issue of the magazine is out today.
+fresh	drove	开车|驾|驶|开	My uncle drove us to the airport.
+fresh	bored	无聊|厌|烦	The students were bored by the long speech.
+fresh	stories	故事	Grandmother told us stories every evening.
+fresh	hid	藏|躲	The turtle hid inside its shell.
+fresh	plates	盘|碟	She washed the plates after dinner.
+fresh	figures	人物|人像|塑像|雕像|像|人	The museum shows clay figures of ancient soldiers.
+fresh	clay	黏土|粘土|泥|陶	The museum shows clay figures of ancient soldiers.
+fresh	rare	稀|罕|少见	This rare flower grows only on one island.
+fresh	bent	弯|俯	She bent down to pick up the coin.
+fresh	drew	画	He drew a map on the back of the letter.
+fresh	bitter	苦	The medicine had a bitter taste.
+fresh	nursed	护|照|看	She nursed the injured bird back to health.
+new	bat	蝙蝠	A bat hung upside down in the dark cave.
+new	bat	球棒|球棍|球拍	He swung the bat and hit the ball hard.
+new	seal	海豹	A seal was lying on the ice near the water.
+new	seal	封|密封	Seal the envelope before you post it.
+new	pitcher	投手	The pitcher threw the ball to the batter.
+new	pitcher	水罐|水壶|罐|壶	She filled the pitcher with lemonade.
+new	draft	草稿|初稿	He showed his teacher the first draft of his essay.
+new	draft	气流|风|穿堂	Close the window because there is a cold draft.
+new	column	柱	A tall stone column held up the roof of the temple.
+new	column	专栏	She writes a weekly column for the newspaper.
+new	bill	喙|嘴	The duck used its bill to find food in the mud.
+new	bill	账单	The waiter brought the bill after dinner.
+new	pupil	瞳孔	The pupil of the eye grows larger in the dark.
+new	pupil	学生	Every pupil in the class had a new book.
+new	volume	音量|声音	Please turn down the volume on the radio.
+new	volume	册|卷|本	The library has the third volume of the series.
+new	strike	罢工	The workers went on strike for better pay.
+new	pound	捣|敲|砸|重击	They pound the grain into flour with a stone.
+new	net	净	The net weight of the box is two kilos.
+new	bow	船头|船首	The captain stood at the bow of the ship.
+new	bow	鞠躬	The actors came back on stage to bow.
+new	jam	堵|拥堵|塞	We were late because of a traffic jam.
+new	jam	果酱	He ate toast with strawberry jam.
+new	iron	熨	I need to iron my shirt before the party.
+new	fan	扇	The fan kept the room cool all night.
+new	fan	迷|粉丝|爱好者	My brother is a big fan of basketball.
+new	mint	薄荷	She put fresh mint leaves in the tea.
+new	mole	鼹鼠	A mole dug tunnels under the lawn.
+new	cast	石膏	The boy had a cast on his broken arm.
+new	cast	演员|阵容	The whole cast of the play sang together.
+new	coach	马车	The queen rode through the city in a golden coach.
+new	coach	教练	Our coach taught us how to pass the ball.
+new	drill	演习|演练|训练	The school had a fire drill this morning.
+new	exhausted	筋疲力尽|疲惫|精疲力|疲	The climbers were exhausted when they reached the top.
+new	novel	新颖|新奇|全新	She had a novel idea for saving water.
+new	odd	奇怪|古怪|奇特	There was an odd smell in the kitchen.
+new	odd	奇数|单数	Three and seven are odd numbers.
+new	rung	横档|梯级|级|横木|踏板	He stepped on the lowest rung of the ladder.
+new	toast	干杯|敬酒|祝酒	They raised their glasses in a toast to the bride.
+new	tender	嫩	The meat was so tender that it fell apart.

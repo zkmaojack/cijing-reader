@@ -1,0 +1,22 @@
+[package]
+name = "yujie-setup"
+version = "2.0.0"
+edition = "2024"
+
+# Built twice by tools/build-installer.ps1: without `payload` it is the uninstaller, with it
+# the installer that carries the program and the uninstaller.
+[features]
+payload = []
+
+[build-dependencies]
+miniz_oxide = "0.9.1"
+
+[target.'cfg(windows)'.dependencies]
+cpui = "=0.4.3"
+miniz_oxide = "0.9.1"
+windows = { version = "0.62.2", features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+] }
