@@ -1,4 +1,4 @@
-// The guided tour. It opens on the first start and from the 引导 button. The steps run on the
+// The guided tour. It opens on the first start and from the 引导 button in the settings. The steps run on the
 // sample article, and the article of the user comes back afterwards. In the desktop window the
 // command bar and the settings panel are drawn natively, so those steps only name the part to
 // highlight there (see `tour` in desktop.rs).
@@ -22,14 +22,9 @@
       en: ["Undo, redo and find", "Undo a mistake at any time. Find can also replace a word once or everywhere."],
     },
     {
-      target: "[data-editor-action=history]",
-      zh: ["历史", "自动保留最近 20 个版本，可以恢复，也可以逐条删除。"],
-      en: ["History", "The last 20 versions are kept. You can restore them or delete them one by one."],
-    },
-    {
-      target: "#insertBreak, #tidyArticle",
-      zh: ["分页和整理文章", "“段前分页”让光标所在的段落另起一页。“整理文章”可以清理多余的空格和空行，或规范英文标点和大小写。"],
-      en: ["Page breaks and tidying", "Page break starts the current paragraph on a new page. Tidy removes extra spaces and blank lines, or corrects punctuation and capital letters."],
+      target: "#tidyArticle",
+      zh: ["整理文章", "可以清理多余的空格和空行，规范英文标点和大小写，或选“段前分页”，让光标所在的段落另起一页。"],
+      en: ["Tidy", "Remove extra spaces and blank lines, correct punctuation and capital letters, or choose Page break to start the current paragraph on a new page."],
     },
     {
       target: ".preview-panel",
@@ -48,8 +43,8 @@
     },
     {
       target: ".preview-panel .toolbar",
-      zh: ["缩放和全屏", "放大、缩小、适合宽度和全屏只改变屏幕显示，不影响打印。放大后可以拖动底部的滑块左右移动，也可以拖动中间的分隔线调整两栏宽度。"],
-      en: ["Zoom and full screen", "These change only what you see on screen, not the printout. Use the slider at the bottom to move sideways, and drag the divider to resize the two panes."],
+      zh: ["缩放和全屏", "点百分比可以选择缩放比例或“适合宽度”。缩放和全屏只改变屏幕显示，不影响打印。放大后可以拖动底部的滑块左右移动，也可以拖动中间的分隔线调整两栏宽度。"],
+      en: ["Zoom and full screen", "Click the percentage to choose a scale or fit the width. These change only what you see on screen, not the printout. Use the slider at the bottom to move sideways, and drag the divider to resize the two panes."],
     },
     {
       native: "reading", target: ".preview-panel", page: ".settings .setting-group:nth-of-type(1)",
@@ -67,14 +62,19 @@
       en: ["Settings: paper", "Choose the paper size, orientation and margins. Reset layout at the bottom restores all layout settings."],
     },
     {
-      native: "view", page: "#demoBtn, #tourBtn, #interfaceLanguage, #themeBtn", side: "top",
-      zh: ["语言、外观和帮助", "上方可以切换中英文界面、深色或浅色，打开或收起设置。文章空白时点“示例”可载入示例文章，点“引导”可以重新观看这个介绍。"],
-      en: ["Language, theme and help", "At the top you can switch the language and theme, and show or hide the settings. Example loads the sample article when the editor is blank, and Guide opens this tour again."],
+      native: "app", target: ".preview-panel", page: ".settings .setting-group:last-of-type",
+      zh: ["设置：软件", "切换中英文界面、深色或浅色，检查更新。点“引导”可以重新观看这个介绍。"],
+      en: ["Settings: app", "Switch the language and theme, and check for updates. Guide opens this tour again."],
     },
     {
-      native: "actions", page: "#clearBtn, #printBtn, #docxBtn, #pdfBtn", side: "top",
-      zh: ["新建、打印和导出", "“新建文章”会先把当前文章放进历史。导出 Word 或 PDF 时，先选择保存位置，再生成文件。"],
-      en: ["New, print and export", "New keeps the current article in History first. When you export Word or PDF, you choose where to save before the file is created."],
+      native: "history", page: "#historyBtn", side: "top",
+      zh: ["历史", "写过的文章都在这里，点一下就能打开。没有写标题的文章，本机模型会自动起一个。搜索时输入大意也可以，比如“登月”。"],
+      en: ["History", "Your earlier articles are here. Click one to open it. The model on this computer names articles without a title, and you can also search by describing what an article is about."],
+    },
+    {
+      native: "actions", page: "#clearBtn, #exportBtn", side: "top",
+      zh: ["新建和导出", "“新建”会先把当前文章放进历史。“导出”里可以选 PDF、Word 或直接打印，导出时先选择保存位置，再生成文件。"],
+      en: ["New and export", "New keeps the current article in History first. Export offers PDF, Word and printing. You choose where to save before a file is created."],
     },
     {
       zh: ["可以开始了", "示例文章会清空，你原来的文章不受影响。现在粘贴你的第一篇文章吧。"],
@@ -136,7 +136,7 @@
     find("#tourCount").textContent = `${step + 1} / ${STEPS.length}`;
     find("#tourTitle").textContent = title;
     // In a narrow window the settings are folded away.
-    const folded = window.__CPUI_HOST__ && innerWidth < 760 && ["reading", "layout", "paper"].includes(item.native);
+    const folded = window.__CPUI_HOST__ && innerWidth < 760 && ["reading", "layout", "paper", "app"].includes(item.native);
     find("#tourText").textContent = text + (folded ? tr("窗口较窄时，点上方的“设置”打开。", " In a narrow window, open them with Settings at the top.") : "");
     find("#tourSkip").textContent = tr("跳过引导", "Skip");
     find("#tourSkip").hidden = last;

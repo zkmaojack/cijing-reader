@@ -3,7 +3,6 @@
 
   const DRAFT_KEY = "cijing-editor-draft-v2";
   const HISTORY_KEY = "cijing-editor-history-v2";
-  const MAX_HISTORY = 20;
   const MAX_UNDO = 100;
   const HISTORY_INTERVAL = 45_000;
   const AUTOSAVE_DELAY = 700;
@@ -37,6 +36,10 @@
     lastHistoryAt: 0,
     // While the tour shows its sample, nothing is written.
     paused: false,
+    // Identifies the article in the history, through every edit of its title and text.
+    doc: "",
+    // The example as loaded. Until it is edited, it is not worth keeping.
+    sample: null,
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -67,10 +70,6 @@
       `${words} 词 · ${sentences} 句 · ${paragraphs} 段 · ${minutes} 分钟`,
       { words, sentences, paragraphs, minutes },
     );
-  }
-
-  function newId() {
-    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   }
 
   function pushUndo(value = editorState.article.value) {
@@ -124,6 +123,15 @@
       event.inputType?.includes("Paste") ||
       event.inputType?.includes("Drop") ||
       event.inputType?.startsWith("delete");
+    const { selectionStart, selectionEnd, value } = editorState.article;
+    // Pasting over the whole article replaces it, so the old one goes to the history first.
+    if (event.inputType === "insertFromPaste" && selectionEnd - selectionStart > Math.max(80, value.length * 0.8)) {
+      try {
+        captureHistory("替换前");
+      } catch (error) {
+        console.warn("Could not keep the replaced article", error.name);
+      }
+    }
     if (immediate || now - editorState.lastUndoAt > 650) {
       pushUndo();
       editorState.lastUndoAt = now;
@@ -523,37 +531,28 @@
       updatedAt: Date.now(),
       article: editorState.article.value,
       fields,
+      doc: editorState.doc,
+      sample: isSample() || undefined,
     };
   }
 
-  function readHistory() {
-    try {
-      const history = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-      return Array.isArray(history) ? history : [];
-    } catch {
-      return [];
-    }
+  function isSample() {
+    const { sample, article } = editorState;
+    return Boolean(sample) && article.value === sample.text && $("#title").value === sample.title;
   }
 
-  function draftSignature(draft) {
-    return JSON.stringify({
-      article: draft.article,
-      title: draft.fields?.title,
-    });
+  // The next text belongs to another article than the last one.
+  function newArticle(sample = null) {
+    editorState.doc = window.YujieHistory.newId();
+    editorState.sample = sample;
   }
 
+  /** Throws when the history cannot be written, so that callers never drop the article. */
   function captureHistory(reason = "自动版本", draft = collectDraft()) {
     if (editorState.paused) return;
-    if (!draft.article?.trim() && !draft.fields?.title?.trim()) return;
-    const history = readHistory();
-    if (history[0] && draftSignature(history[0].draft) === draftSignature(draft)) return;
-    history.unshift({
-      id: newId(),
-      timestamp: draft.updatedAt || Date.now(),
-      reason,
-      draft,
-    });
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, MAX_HISTORY)));
+    const doc = window.YujieHistory.capture(reason, draft);
+    if (!doc) return;
+    if (draft.doc === editorState.doc) editorState.doc = doc;
     editorState.lastHistoryAt = Date.now();
   }
 
@@ -656,6 +655,8 @@
       }
     });
     editorState.article.value = String(draft.article || "");
+    newArticle();
+    if (draft.doc) editorState.doc = draft.doc;
     editorState.undoStack.length = 0;
     editorState.redoStack.length = 0;
     updateStats();
@@ -698,7 +699,7 @@
       console.warn("Legacy storage unavailable", error);
     }
     if (!draft || typeof draft !== "object") return { restored: false, allowTour: true };
-    const hadText = Boolean(draft.article?.trim() || draft.fields?.title?.trim());
+    const hadText = !draft.sample && Boolean(draft.article?.trim() || draft.fields?.title?.trim());
     try {
       captureHistory("上次的文章", draft);
     } catch (error) {
@@ -709,7 +710,7 @@
       $("#draftStatus").textContent = bilingual("历史保存失败，已保留原文章", "History save failed. Your article is still open.");
       return { restored: true, allowTour: false };
     }
-    applyDraft({ ...draft, article: "", fields: { ...draft.fields, title: "" } });
+    applyDraft({ ...draft, doc: "", article: "", fields: { ...draft.fields, title: "" } });
     const saved = saveDraft();
     if (saved && hadText) {
       $("#draftStatus").className = "";
@@ -729,83 +730,24 @@
     return previous;
   }
 
-  function renderHistory() {
-    const list = $("#historyList");
-    const history = readHistory();
-    list.innerHTML = "";
-    if (!history.length) {
-      const empty = document.createElement("p");
-      empty.className = "history-empty";
-      empty.textContent = t(
-        "history.empty",
-        "尚未生成历史版本。继续编辑后会自动保存。",
-      );
-      list.appendChild(empty);
-      return;
+  function openHistory() {
+    if ($("#exportMenu").open) $("#exportMenu").close();
+    if (document.querySelector("dialog[open]")) return;
+    saveDraft();
+    try {
+      captureHistory();
+    } catch (error) {
+      console.warn("Could not add the current article to the history", error.name);
     }
-    const groups = new Map();
-    history.forEach((entry) => {
-      const name = entry.draft?.fields?.title?.trim() || entry.draft?.article?.trim().split("\n")[0].slice(0, 64)
-        || bilingual("未命名文章", "Untitled");
-      if (!groups.has(name)) {
-        const group = document.createElement("details");
-        const summary = document.createElement("summary");
-        summary.textContent = name;
-        group.open = !groups.size;
-        group.append(summary);
-        list.append(group);
-        groups.set(name, group);
-      }
-      const group = groups.get(name);
-      const row = document.createElement("article");
-      row.className = "history-item";
-      const main = document.createElement("div");
-      const title = document.createElement("strong");
-      title.textContent =
-        entry.draft?.fields?.title?.trim() || t("history.untitled", "未命名文章");
-      const preview = document.createElement("p");
-      preview.textContent =
-        String(entry.draft?.article || "").replace(/\s+/g, " ").slice(0, 100) ||
-        t("history.blank", "空白草稿");
-      const meta = document.createElement("small");
-      meta.textContent =
-        `${new Date(entry.timestamp).toLocaleString()} · ${t(entry.reason || "自动版本", entry.reason || "自动版本")} · ` +
-        countWords(entry.draft?.article || "") + bilingual(" 词", " words");
-      main.append(title, preview, meta);
-      const actions = document.createElement("div");
-      actions.className = "history-actions";
-      const restore = document.createElement("button");
-      restore.type = "button";
-      restore.className = "button small";
-      restore.textContent = t("action.restore", "恢复");
-      restore.addEventListener("click", () => {
-        captureHistory("恢复前");
-        applyDraft(entry.draft);
-        saveDraft();
-        $("#historyDialog").close();
-        editorState.options.showToast?.("历史版本已恢复");
-      });
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "button small icon ghost";
-      remove.textContent = "×";
-      remove.setAttribute("aria-label", bilingual("删除历史版本", "Delete history version"));
-      remove.addEventListener("click", () => {
-        const next = readHistory().filter((candidate) => candidate.id !== entry.id);
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-        renderHistory();
-      });
-      actions.append(restore, remove);
-      row.append(main, actions);
-      group.appendChild(row);
-      group.firstChild.textContent = name + " · " + (group.children.length - 1);
-    });
+    $("#dictionaryPopover").hidden = true;
+    window.YujieHistory.show();
   }
 
-  function openHistory() {
+  function openFromHistory(draft, doc) {
+    captureHistory("打开其他文章前");
+    applyDraft({ ...draft, doc });
     saveDraft();
-    renderHistory();
-    openDialog($("#historyDialog"));
+    editorState.options.showToast?.(bilingual("已打开文章", "Article opened"));
   }
 
   function toolbarAction(event) {
@@ -839,6 +781,7 @@
     $("#tidyArticle").onchange = event => {
       const action = event.target.value;
       event.target.value = "";
+      if (action === "break") editorState.options.insertBreak?.();
       if (action === "cleanup") transformArticle(cleanArticleText, bilingual("格式清理", "Clean formatting"));
       if (action === "normalize") transformArticle(normalizeEnglishText, bilingual("英文规范", "Normalize English"));
     };
@@ -901,6 +844,12 @@
   function init(options = {}) {
     editorState.options = options;
     editorState.article = $("#article");
+    newArticle();
+    window.YujieHistory.init({
+      open: openFromHistory,
+      currentDoc: () => editorState.doc,
+      modelReady: () => !editorState.paused && Boolean(options.modelReady?.()),
+    });
     wireEditorEvents();
     updateStats();
     return {
@@ -912,6 +861,8 @@
       openBlank,
       swapArticle,
       captureHistory,
+      newArticle,
+      isSample,
       beforeDestructive(reason = "修改前") {
         captureHistory(reason);
       },

@@ -30,7 +30,7 @@ const audit = `(()=>{
     if(p.l<-1||p.r>W+1)bad.push("出界 "+name(x));
     if((root(x)||dialog)&&(p.t<-1||p.b>H+1))bad.push("超出屏幕 "+name(x));
     // 历史列表的正文摘要有意用省略号。
-    if(!x.matches("textarea,#historyList p,#tourCard")&&x.scrollWidth>x.clientWidth+1&&x.clientWidth>0&&getComputedStyle(x).display!=="inline")bad.push("文字截断 "+name(x));
+    if(!x.matches("textarea,#historyList strong,.history-summary,.history-title,#tourCard")&&x.scrollWidth>x.clientWidth+1&&x.clientWidth>0&&getComputedStyle(x).display!=="inline")bad.push("文字截断 "+name(x));
     for(let b=a+1;b<all.length;b++){const y=all[b],q=box.get(y);if(x.contains(y)||y.contains(x)||root(x)!==root(y)||q.r-q.l<1||q.b-q.t<1)continue;
       const dx=Math.min(p.r,q.r)-Math.max(p.l,q.l),dy=Math.min(p.b,q.b)-Math.max(p.t,q.t);
       if(dx>1&&dy>1)bad.push("重叠 "+name(x)+" 与 "+name(y));
@@ -42,7 +42,10 @@ const STATES = {
   "空白": ["true", "true"],
   "正文": [setText(title, article), "true"],
   "查找": ['$("#findPanel").hidden&&$("#findToggleBtn, #findBtn")?.click();$("#findPanel").hidden=false;true', '$("#findPanel").hidden=true;true'],
+  "导出菜单": ['$("#exportBtn").click();true', '$("#exportMenu").close();true'],
   "历史": ['state.editorTools.saveNow();state.editorTools.captureHistory();$("[data-editor-action=history]").click();true', 'document.querySelector("dialog[open]")?.close();true'],
+  "历史操作": [`{const d=t=>({article:t,fields:{title:"A very long article title that does not fit into one row of the history page at all"},updatedAt:Date.now()});for(const t of ["one","one two"])YujieHistory.capture("清空前",{...d(t),doc:"a"});YujieHistory.capture("清空前",{...d("three"),doc:"b"});$("#historyBtn").click();const more=$("#historyList .history-tools [aria-expanded]");more.click();const items=()=>$$("#historyList .history-item:not(.renaming)");[...items().at(-1).querySelectorAll(".history-tools .button")].find(b=>/改名|Rename/.test(b.textContent)).click();[...items()[0].querySelectorAll(".history-tools .button")].at(-1).click();$("#historyClear").click()}true`, 'document.querySelector("dialog[open]")?.close();true'],
+  "历史搜索": ['$("#historyBtn").click();$("#historySearch").value="lighthouse";$("#historySearch").dispatchEvent(new Event("input"));true', 'document.querySelector("dialog[open]")?.close();true'],
   "新建确认": ['$("#clearBtn").click();true', 'document.querySelector("dialog[open]")?.close();true'],
   "保存失败": ['$("#saveFailureDialog").showModal();true', 'document.querySelector("dialog[open]")?.close();true'],
   "查词": ['{const w=[...$$("#previewCanvas .preview-base")].find(e=>/lighthouse/.test(e.textContent));w.dispatchEvent(new MouseEvent("click",{bubbles:true,clientX:innerWidth-40,clientY:innerHeight-60}))}true', '$("#dictionaryPopover").hidden=true;true'],

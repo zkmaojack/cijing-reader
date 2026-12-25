@@ -26,6 +26,8 @@ const press = (a, name) => { const p = a.ui("invoke", { Name: name }); p.catch((
 // 预览里实际渲染的字号（pt）、行高倍数和单词间距，不看输入框的值。
 const rendered = a => a.js(`(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const q=s=>getComputedStyle($("#previewCanvas .preview-token "+s)),pt=v=>Math.round(parseFloat(v)*7.5)/10,l=getComputedStyle($("#previewCanvas .preview-line:not(.preview-title)"));
   return {en:pt(l.fontSize),ipa:pt(q(".preview-ipa").fontSize),zh:pt(q(".preview-zh").fontSize),line:Math.round(parseFloat(l.lineHeight)/parseFloat(l.fontSize)*100)/100,gap:pt(l.wordSpacing)}})()`);
+// 导出 PDF、导出 Word 和打印在网页菜单里，由原生的“导出”按钮打开。
+const exportAs = async (a, format) => { await a.ui("invoke", { Name: "导出" }); await a.until('$("#exportMenu").open', "导出菜单"); await a.js(`$("#${format}Btn").click();true`); };
 const value = (a, id) => a.js(`$("#${id}").value`);
 
 // 取出 word/document.xml，支持未压缩和 deflate 两种条目。
@@ -50,17 +52,17 @@ async function exportsAndCleanup() {
   await a.js('for(const [k,v] of [["layoutPreset","custom"],["englishSize","18"],["ipaSize","10"],["zhSize","11"]])desktopSet(k,v);true'); await sleep(500);
   const pages = await a.js('$$(".sheet-frame").length'); check("自定义字号改变预览页数", pages > standard, { standard, pages });
   await step("取消导出", async () => {
-    const before = press(a, "导出 PDF"); const d = await a.ui("dialog"); await before;
+    const before = exportAs(a, "pdf"); const d = await a.ui("dialog"); await before;
     check("点击导出先弹出系统保存窗口", d.open && d.suggested === title + ".pdf", d);
     check("选择位置前没有生成文件", !(list(temp(a)) || []).length && list(old).length === 2, list(temp(a)));
     const l = await a.ui();
-    check("等待选择时两个导出按钮都不可点", l.items.filter(x => /导出/.test(x.name) && x.type === "Button").every(x => !x.enabled), l.items.filter(x => /导出/.test(x.name)));
+    check("等待选择时导出按钮不可点", l.items.filter(x => /导出/.test(x.name) && x.type === "Button").every(x => !x.enabled), l.items.filter(x => /导出/.test(x.name)));
     await a.ui("dialog", { W: 2 }); await a.until("!state.pdfBusy", "取消");
     check("取消后不生成文件", !(list(temp(a)) || []).length && !list(target).length, { toast: await a.js('$("#toast").textContent') });
   });
   for (const [format, name] of [["pdf", "导出 PDF"], ["docx", "导出 Word"]]) await step(name, async () => {
     const file = resolve(target, "Unit 1.2 海龟." + format);
-    const p = press(a, name); await a.ui("dialog", { W: 1, Path: format === "pdf" ? file.slice(0, -4) : file }); await p;
+    const p = exportAs(a, format); await a.ui("dialog", { W: 1, Path: format === "pdf" ? file.slice(0, -4) : file }); await p;
     await a.until(`!state.${format}Busy`, name, 300);
     const bytes = fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0);
     check(`${name}保存到所选文件夹`, bytes.subarray(0, format === "pdf" ? 4 : 2).toString() === (format === "pdf" ? "%PDF" : "PK"), { files: list(target), toast: await a.js('$("#toast").textContent') });
@@ -82,7 +84,7 @@ async function exportsAndCleanup() {
 async function windows() {
   const dir = folder("window"), a = await start(dir);
   await step("设置面板", async () => {
-    await press(a, "示例"); await a.until('$("#article").value.length>100', "示例");
+    await a.js('$("#demoBtn").click();true'); await a.until('$("#article").value.length>100', "示例"); await a.js('$("#article").value+=" Edited.";$("#article").dispatchEvent(new Event("input",{bubbles:true}));true');
     await a.ui("keys", { Name: "排版模板", Path: "32" }); await a.ui("keys", { Path: "40,13" }); await sleep(300);
     check("下拉框可选排版模板", await value(a, "layoutPreset") === "compact", await value(a, "layoutPreset"));
     await a.ui("keys", { Name: "整体字号", Path: "39,39" }); await sleep(300);
@@ -109,7 +111,7 @@ async function windows() {
   });
   await step("主题和语言", async () => {
     await press(a, "深色"); await press(a, "English"); await sleep(300); const l = await a.ui();
-    check("主题与语言同步到网页和原生面板", await a.js('document.documentElement.dataset.theme==="dark"&&YujieI18n.getLocale()==="en"') && button(l, "Export PDF") && l.items.some(x => x.name === "Student grade"), l.items.map(x => x.name));
+    check("主题与语言同步到网页和原生面板", await a.js('document.documentElement.dataset.theme==="dark"&&YujieI18n.getLocale()==="en"') && button(l, "Export") && l.items.some(x => x.name === "Student grade"), l.items.map(x => x.name));
     check("英文面板没有残留中文", l.items.every(x => x.name === "中文" || !/[\u4e00-\u9fff]/.test(x.name)), l.items.filter(x => /[\u4e00-\u9fff]/.test(x.name)).map(x => x.name));
   });
   await press(a, "中文"); await a.ui("size", { W: 690, H: 780 });
@@ -120,10 +122,10 @@ async function windows() {
   });
   await a.ui("size", { W: 1890, H: 1230 });
   await step("新建确认", async () => {
-    await press(a, "新建文章"); await sleep(300); let l = await a.ui("shot", { Path: resolve(out, "new-dialog.png") });
+    await press(a, "新建"); await sleep(300); let l = await a.ui("shot", { Path: resolve(out, "new-dialog.png") });
     check("确认框打开时原生按钮不可点", l.items.filter(x => x.type === "Button" && x.name !== "字体细节").every(x => !x.enabled), l.items.filter(x => x.enabled && x.type !== "Text").map(x => x.name));
     await a.js('$("#newArticleDialog button[autofocus]").click();true'); check("取消新建保留正文", await a.js('$("#article").value.length>100'));
-    await sleep(300); await press(a, "新建文章"); await sleep(200); await a.js('$("#confirmNewArticle").click();true'); await sleep(300);
+    await sleep(300); await press(a, "新建"); await sleep(200); await a.js('$("#confirmNewArticle").click();true'); await sleep(300);
     check("确认新建后正文清空并进入历史", await a.js('$("#article").value===""&&JSON.stringify(localStorage).includes("fly-by-wire")'));
   });
   await a.close(); return dir;
@@ -131,7 +133,7 @@ async function windows() {
 
 async function sizes(lang) {
   const dir = folder(lang === "中文" ? "zh" : "en"), a = await start(dir);
-  await press(a, "示例"); if (lang !== "中文") { await press(a, "深色"); await press(a, "English"); }
+  await a.js('$("#demoBtn").click();true'); if (lang !== "中文") { await press(a, "深色"); await press(a, "English"); }
     for (const [w, h] of [[1440, 900], [1260, 820], [1000, 760], [820, 700], [765, 700], [740, 800], [460, 520]]) await step(`窗口 ${w}`, async () => {
       const dpi = (await a.ui()).dpi / 96, l = await a.ui("size", { W: Math.round(w * dpi), H: Math.round(h * dpi), Path: resolve(out, `window-${lang === "中文" ? "zh" : "en"}-${w}.png`) });
       const right = l.left + l.client[0] + 16, top = l.items.filter(x => x.type === "Button" && x.y < l.web[1]), bad = [];
@@ -140,7 +142,7 @@ async function sizes(lang) {
         if (x !== y && x.x < y.x + y.w - 1 && y.x < x.x + x.w - 1 && x.y < y.y + y.h - 1 && y.y < x.y + x.h - 1 && !(x.name === y.name)) bad.push(`重叠 ${x.name} ${y.name}`);
       const panel = l.items.filter(x => x.type === "ComboBox" || x.type === "Slider");
       if (panel.some(x => x.x < l.web[2] - 1 && l.web[2] > l.web[0])) bad.push("设置面板与网页区重叠");
-      check(`${lang === "中文" ? "中文" : "英文"}窗口 ${w}x${h} 无重叠出界`, !bad.length && top.length >= 6, { bad, buttons: top.map(x => x.name), web: l.web });
+      check(`${lang === "中文" ? "中文" : "英文"}窗口 ${w}x${h} 无重叠出界`, !bad.length && top.length === 4, { bad, buttons: top.map(x => x.name), web: l.web });
     });
   await a.close(); return dir;
 }
@@ -157,7 +159,7 @@ async function drafts(dir, a) {
   await step("立即关闭", async () => {
     // 输入后不等 700 毫秒防抖，马上向窗口投递关闭消息。
     await a.js('{const f=window.flushDraftForClose;window.flushDraftForClose=()=>{localStorage.setItem("test-at-close",$("#article").value);f()};$("#article").value="MARK-UNFLUSHED";window.__typing=setInterval(()=>{$("#article").value+=".";$("#article").dispatchEvent(new Event("input",{bubbles:true}))},100)}true');
-    const code = await a.close(); await sleep(400); a = await start(dir);
+    const code = await a.close(); await sleep(400); a = await start(dir); await a.until("state.draftReady", "草稿载入");
     const text = await a.js('JSON.parse(localStorage["cijing-editor-history-v2"])[0].draft.article'), blank = await value(a, "article") === "", typed = await a.js('localStorage.getItem("test-at-close")');
     check("输入中关闭不丢字", code === 0 && blank && typed?.length > 14 && text.startsWith(typed), { code, text, typed });
     check("关闭后不留 output", !fs.existsSync(resolve(dir, "output"))); await a.close();

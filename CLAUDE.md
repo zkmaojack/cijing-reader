@@ -4,7 +4,12 @@
 
 ## 当前版本 2.0.1（等待用户同意合并和发布）
 
-保存修复（36e1920、cd0094e）由 Codex 完成，Claude 已独立复测通过。更新按钮由 Claude 完成。历史页面（本机 AI 标题和模糊搜索）和顶栏整合放在 2.0.2。
+保存修复（36e1920、cd0094e）由 Codex 完成，Claude 已独立复测通过。更新按钮、历史页面和顶栏整合由 Claude 完成，都放在尚未发布的 2.0.1。desktop.rs 中 close:saved 与 close:discard 共用 Closing::Ready 的问题由 Codex 修复，Claude 复测。
+
+- 顶栏只有新建、历史、设置、导出，不要再加按钮。导出菜单是网页的 #exportMenu，因为原生菜单会被 WebView 盖住，它打开时不算 modal。语言、深浅色、引导和更新在设置面板的“软件”一栏。
+- assets/web/history.js：历史的保存、列表、搜索和标题。每条记录的 doc 标明属于哪篇文章，粘贴了差别很大的正文会另算一篇。保留 30 篇、每篇 5 个版本、总长 250 万字符，没有 doc 的旧记录不受 5 个版本的限制。没有改动过的示例不保存。
+- 标题、主题词和译文存在 localStorage 的 yujie-history-notes-v1，删除文章时一起删除，/api/article-info/forget 同时清理释义缓存中的句子。清空全部历史还会删除旧标注备份。关闭历史前可以撤销。
+- src/local_ai.rs 的 Question：搜索优先，其次是释义，最后是标题。“结合文章选释义”关闭或没有模型时不生成标题，搜索只比较文字。
 
 - 保存失败时不进入引导，草稿另存到同源 IndexedDB 的应急副本，重启时取较新的版本。“放弃修改并关闭”会先删除副本，报错或超过 1 秒仍关闭，此时副本可能保留。应急写入完成前强退、磁盘完全写满或端口变化时无法保证恢复。
 - src/update.rs：点“检查更新”后才访问 GitHub，读取本仓库最新 Release，按数字比较版本，下载 yujie-reader-v<版本>-setup.exe 并核对接口给出的 SHA256。软件中不放任何令牌。YUJIE_UPDATE_TEST 只接受 http://127.0.0.1: 开头的测试地址。
@@ -12,7 +17,7 @@
 - 安装程序 --update <文件夹>：等旧程序退出，覆盖原位置后自动打开，不重新下载模型，不补建已删除的桌面快捷方式。没有 uninstall.exe 的免安装副本会打开普通安装界面。
 - 发布新版本时必须上传上述文件名的安装包，标签为 v<版本>，否则旧版收不到更新。更新时同步修改 README 开头的版本号和链接。
 
-新增测试：node tests/tour-recovery.mjs（5 项），node tests/installer/update.mjs（17 项，用本机服务器代替 GitHub）。窗口测试请串行运行。
+新增测试：node tests/preview-pan/desktop/history.mjs --ai（27 项，用真实模型，约一分半），node tests/tour-recovery.mjs（5 项），node tests/installer/update.mjs（17 项，用本机服务器代替 GitHub）。窗口测试请串行运行。
 
 由 Claude 完成。以下内容与本文其他段落冲突时，以本节为准。旧版本的程序、源码备份和交付记录已清理，需要时查 git 历史。
 
@@ -39,11 +44,11 @@
 
 验证命令（先设置 $env:CARGO_TARGET_DIR="$PWD/target/claude-ui"）：
 
-1. cargo fmt --all -- --check，cargo test --offline（36 项）
+1. cargo fmt --all -- --check，cargo test --offline（39 项）
 2. powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1，输出在 target/claude-ui/dist
 3. node tests/installer/run.mjs（22 项，含真实下载约 1.4 GB，不要与其他窗口测试同时运行，草稿与端口绑定）
 4. node tests/preview-pan/run.mjs --label v2 --exe target/claude-ui/release/yujie-reader.exe（边界 120，交互与一致性 186）
-5. node tests/preview-pan/ui-audit.mjs（1248 个界面状态），node tests/preview-pan/desktop/run.mjs（54 项），node tests/preview-pan/desktop/tour.mjs（引导和空白启动，13 项）
+5. node tests/preview-pan/ui-audit.mjs（1392 个界面状态），node tests/preview-pan/desktop/run.mjs（54 项），node tests/preview-pan/desktop/tour.mjs（引导和空白启动，13 项）
 6. node tests/gloss/run.mjs --ai，node tests/preview-pan/desktop/context.mjs --download（18 项）。需要 target/local-ai/ai 中有模型和 llama 文件夹，可从已安装的 ai 文件夹复制。
 
 释义准确率（tests/gloss，例句共 148 个）：fresh 组 38/40，new 组 39/40。这两组是规则写好后才编写的。dev 27/28、test 36/38，写词表前已看过，不能当作公平评分。

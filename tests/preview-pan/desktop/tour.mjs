@@ -39,7 +39,7 @@ async function newUser() {
   const steps = [];
   for (let n = 1; n <= STEPS; n++) {
     if (n > 1) await next(a);
-    if (n === 6) await a.until('state.previewState==="ready"&&!state.previewBusy&&$$("#previewCanvas .preview-zh").length>5', "示例预览", 200);
+    if (n === 5) await a.until('state.previewState==="ready"&&!state.previewBusy&&$$("#previewCanvas .preview-zh").length>5', "示例预览", 200);
     await sleep(350);
     steps.push(await a.js(`(()=>{const c=$("#tourCard").getBoundingClientRect(),r=$("#tourRing");return {count:$("#tourCount").textContent,native:state.tour,ring:!r.classList.contains("none"),inside:c.left>=0&&c.top>=0&&c.right<=innerWidth&&c.bottom<=innerHeight}})()`));
     await a.ui("shot", { Path: path.join(dir, String(n).padStart(2, "0") + ".png") });
@@ -47,7 +47,7 @@ async function newUser() {
   }
   check("15 步都能到达，卡片在窗口内", steps.every((s, n) => s.count === `${n + 1} / ${STEPS}` && s.inside), steps);
   check("网页内的步骤都标出了位置", steps.slice(1, 12).every(s => s.ring), steps);
-  check("设置和操作栏步骤通知原生界面", steps.map(s => s.native).filter(Boolean).join() === "reading,layout,paper,view,actions", steps.map(s => s.native));
+  check("设置和操作栏步骤通知原生界面", steps.map(s => s.native).filter(Boolean).join() === "reading,layout,paper,app,history,actions", steps.map(s => s.native));
   check("引导期间没有保存示例文章", !(await stored(a)).includes("777-300ER"));
   await next(a);
   await a.until('!$("#tour").open', "引导结束");

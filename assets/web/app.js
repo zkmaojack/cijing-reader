@@ -45,7 +45,7 @@ function showToast(message) {
 }
 
 function updateArticleState() {
-  $("#demoBtn").hidden = Boolean($("#article").value.trim() || $("#title").value.trim());
+  $("#editorStart").hidden = Boolean($("#article").value.trim() || $("#title").value.trim());
   syncDesktop();
 }
 
@@ -69,9 +69,9 @@ function syncDesktop() {
   const data = {
     dark: document.documentElement.dataset.theme === "dark",
     english: window.YujieI18n.getLocale() === "en",
-    hasText: $("#demoBtn").hidden,
     tour: state.tour,
-    modal: Boolean(document.querySelector("dialog[open]")),
+    // The export menu closes by itself when another command is chosen.
+    modal: Boolean(document.querySelector("dialog[open]:not(#exportMenu)")),
     pdfBusy: state.pdfBusy,
     docxBusy: state.docxBusy,
     grades: Array.from($("#grade").options, option => option.value + "\t" + option.textContent).join("\n"),
@@ -162,6 +162,7 @@ async function fetchDemo() {
 async function loadDemo() {
   const data = await fetchDemo();
   state.editorTools?.beforeDestructive("载入示例前");
+  state.editorTools?.newArticle(data);
   $("#title").value = data.title;
   setArticleText(data.text);
   $("#resultCard").hidden = true;
@@ -201,12 +202,53 @@ function wireTour() {
       syncDesktop();
     },
   });
-  $("#tourBtn").onclick = () => window.YujieTour.open();
+  $("#tourBtn").onclick = () => {
+    closeExportMenu();
+    window.YujieTour.open();
+  };
+}
+
+function closeExportMenu() {
+  if ($("#exportMenu").open) $("#exportMenu").close();
+}
+
+// A menu under the command bar. Native menus would be hidden behind the page.
+function wireExportMenu() {
+  const menu = $("#exportMenu");
+  $("#exportBtn").onclick = () => {
+    if (menu.open) return menu.close();
+    if (document.querySelector("dialog[open]")) return;
+    menu.showModal();
+  };
+  // Only a click outside the buttons lands on the dialog itself.
+  menu.addEventListener("click", event => { if (event.target === menu) menu.close(); });
+  menu.addEventListener("keydown", event => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const items = Array.from(menu.querySelectorAll("button:enabled"));
+    items.at((items.indexOf(document.activeElement) + step) % items.length)?.focus();
+  });
+  const choose = (id, action) => $(id).addEventListener("click", () => {
+    menu.close();
+    action();
+  });
+  choose("#pdfBtn", () => generateFile("pdf"));
+  choose("#docxBtn", () => generateFile("docx"));
+  choose("#printBtn", printPreview);
+}
+
+function printPreview() {
+  if (state.previewState !== "ready") return showToast(ui("请等待预览生成", "Wait for a preview first."));
+  cancelAnimationFrame(layoutFrame);
+  reflowPreview();
+  window.print();
 }
 
 function clearAll() {
+  closeExportMenu();
   if (document.querySelector("dialog[open]")) return;
-  if ($("#article").value.trim() || $("#title").value.trim()) {
+  if (!state.editorTools.isSample() && ($("#article").value.trim() || $("#title").value.trim())) {
     $("#newArticleDialog").showModal();
     syncDesktop();
     return;
@@ -221,6 +263,7 @@ function startNewArticle() {
     showToast(ui("历史保存失败，已保留当前文章", "Could not save history. Your article was kept."));
     return;
   }
+  state.editorTools?.newArticle();
   $("#title").value = "";
   setArticleText("");
   $("#resultCard").hidden = true;
@@ -400,10 +443,10 @@ function updatePreviewScale() {
   const canvas = $("#previewCanvas");
   const page = canvas.querySelector(".preview-page");
   const zoomValue = $("#previewZoomValue");
-  const fitButton = $("#previewFitBtn");
+  // The closed menu always shows the real scale, whichever entry was chosen.
+  $("#previewZoom").value = "";
   if (!page) {
     zoomValue.textContent = state.previewZoomMode === "fit" ? "100%" : `${state.previewZoomPercent}%`;
-    fitButton.classList.toggle("active", state.previewZoomMode === "fit");
     return;
   }
 
@@ -434,16 +477,6 @@ function updatePreviewScale() {
   state.displayScale = scale;
   const effectivePercent = Math.round(scale * 100);
   zoomValue.textContent = `${effectivePercent}%`;
-  zoomValue.setAttribute(
-    "aria-label",
-    t(
-      "preview.currentZoom",
-      `当前预览缩放 ${effectivePercent}%，点击恢复 100%`,
-      { percent: effectivePercent },
-    ),
-  );
-  fitButton.classList.toggle("active", state.previewZoomMode === "fit");
-  fitButton.setAttribute("aria-pressed", String(state.previewZoomMode === "fit"));
   $("#previewZoomOutBtn").disabled = effectivePercent <= 25;
   $("#previewZoomInBtn").disabled = effectivePercent >= 200;
 }
@@ -948,6 +981,12 @@ function togglePageBreak(start) {
   showToast(remove ? ui("已取消分页", "Page break removed") : ui("已插入分页", "Page break inserted"));
 }
 
+function insertBreak() {
+  const article = $("#article");
+  togglePageBreak(article.value.slice(0, article.selectionStart).lastIndexOf("\n") + 1);
+  article.focus();
+}
+
 function wirePageTools() {
   const canvas = $("#previewCanvas");
   const tools = $("#paragraphTools");
@@ -1089,12 +1128,7 @@ function preparePrint() {
 function wireEvents() {
   window.addEventListener("beforeprint", preparePrint);
   window.addEventListener("afterprint", () => $("#printRoot")?.remove());
-  $("#printBtn").onclick = () => {
-    if (state.previewState !== "ready") return showToast(ui("请等待预览生成", "Wait for a preview first."));
-    cancelAnimationFrame(layoutFrame);
-    reflowPreview();
-    window.print();
-  };
+  wireExportMenu();
   wirePreviewPan();
   wirePageTools();
   $("#themeBtn").addEventListener("click", toggleTheme);
@@ -1121,8 +1155,6 @@ function wireEvents() {
       window.ipc.postMessage("close:discard");
     }
   };
-  $("#docxBtn").addEventListener("click", () => generateFile("docx"));
-  $("#pdfBtn").addEventListener("click", () => generateFile("pdf"));
   $("#interfaceLanguage").addEventListener("change", () => {
     const select = $("#interfaceLanguage");
     const language = selectedInterfaceLanguageName(select.value);
@@ -1148,8 +1180,11 @@ function wireEvents() {
   });
   $("#previewZoomOutBtn").addEventListener("click", () => stepPreviewZoom(-1));
   $("#previewZoomInBtn").addEventListener("click", () => stepPreviewZoom(1));
-  $("#previewZoomValue").addEventListener("click", () => setPreviewZoom(100));
-  $("#previewFitBtn").addEventListener("click", fitPreviewWidth);
+  $("#previewZoom").addEventListener("change", event => {
+    const choice = event.target.value;
+    if (choice === "fit") fitPreviewWidth();
+    else setPreviewZoom(Number(choice));
+  });
   $("#previewFocusBtn").addEventListener("click", () => togglePreviewFocus());
   wirePaneResizer();
 
@@ -1169,12 +1204,6 @@ function wireEvents() {
     state.previewResizeObserver = new ResizeObserver(updatePreviewScale);
     state.previewResizeObserver.observe($("#previewCanvas"));
   }
-  $("#insertBreak").addEventListener("click", () => {
-    const article = $("#article");
-    const start = article.value.slice(0, article.selectionStart).lastIndexOf("\n") + 1;
-    togglePageBreak(start);
-    article.focus();
-  });
   $("#marginPreset").addEventListener("input", event => {
     if (event.target.value === "custom") return applyLayoutSettings();
     $$(".margin-fields input").forEach(input => { input.value = event.target.value; });
@@ -1208,6 +1237,10 @@ async function boot() {
   }
   state.editorTools = window.CijingEditorTools.init({
     showToast,
+    insertBreak,
+    // Titles in the history use the same model as the definitions, and the same switch.
+    modelReady: () => $("#contextGloss").checked && Boolean(contextStatus?.installed)
+      && !["starting", "working", "downloading"].includes(contextStatus.state),
     onRestore() {
       updateArticleState();
       updateGrade();
