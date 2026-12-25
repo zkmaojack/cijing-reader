@@ -28,7 +28,16 @@ enum Closing {
     #[default]
     Idle,
     Waiting(Instant),
-    Ready,
+    Saved,
+    Discarded,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum UpdateAction {
+    Wait,
+    Cancel,
+    ExitWithoutInstalling,
+    Install,
 }
 
 impl Closing {
@@ -36,7 +45,16 @@ impl Closing {
         match self {
             Self::Idle => false,
             Self::Waiting(deadline) => now >= deadline,
-            Self::Ready => true,
+            Self::Saved | Self::Discarded => true,
+        }
+    }
+
+    fn update_action(self, now: Instant) -> UpdateAction {
+        match self {
+            Self::Waiting(deadline) if now < deadline => UpdateAction::Wait,
+            Self::Idle | Self::Waiting(_) => UpdateAction::Cancel,
+            Self::Discarded => UpdateAction::ExitWithoutInstalling,
+            Self::Saved => UpdateAction::Install,
         }
     }
 }
@@ -203,13 +221,13 @@ impl Shared {
         match message {
             "close:saved" | "close:failed" if matches!(self.closing.get(), Closing::Waiting(_)) => {
                 self.closing.set(if message == "close:saved" {
-                    Closing::Ready
+                    Closing::Saved
                 } else {
                     eprintln!("Draft save failed, cancelling close");
                     Closing::Idle
                 })
             }
-            "close:discard" => self.closing.set(Closing::Ready),
+            "close:discard" => self.closing.set(Closing::Discarded),
             _ => match Request::parse(message) {
                 Some(request) => self.requests.borrow_mut().push(request),
                 None => eprintln!("Unknown or unexpected desktop IPC message"),
@@ -889,10 +907,15 @@ impl Desktop {
             return;
         }
         let closing = &self.shared.closing;
-        let problem = match closing.get() {
-            Closing::Waiting(deadline) if Instant::now() < deadline => return,
-            Closing::Waiting(_) | Closing::Idle => Problem::NotSaved,
-            Closing::Ready => {
+        let problem = match closing.get().update_action(Instant::now()) {
+            UpdateAction::Wait => return,
+            UpdateAction::ExitWithoutInstalling => {
+                // Keep Discarded so App::update honors the user's explicit close.
+                self.installing = None;
+                return;
+            }
+            UpdateAction::Cancel => Problem::NotSaved,
+            UpdateAction::Install => {
                 let english = self.shared.page.borrow().english;
                 let setup = self.installing.take().unwrap_or_default();
                 match update::start(&setup, english) {
@@ -1219,8 +1242,60 @@ mod tests {
         let waiting = Closing::Waiting(now + CLOSE_TIMEOUT);
         assert!(!waiting.may_exit(now));
         assert!(waiting.may_exit(now + CLOSE_TIMEOUT));
-        assert!(Closing::Ready.may_exit(now));
+        assert!(Closing::Saved.may_exit(now));
         assert!(!Closing::Idle.may_exit(now + CLOSE_TIMEOUT));
+    }
+
+    #[test]
+    fn discard_exits_without_installing_even_with_a_late_save_reply() {
+        let now = Instant::now();
+        for messages in [
+            &["close:discard"][..],
+            &["close:failed", "close:discard"],
+            &["close:discard", "close:saved"],
+            &["close:saved", "close:discard"],
+        ] {
+            let shared = Shared::default();
+            shared.closing.set(Closing::Waiting(now + CLOSE_TIMEOUT));
+            for message in messages {
+                shared.receive(message);
+            }
+            let closing = shared.closing.get();
+            assert!(closing.may_exit(now));
+            assert_eq!(
+                closing.update_action(now),
+                UpdateAction::ExitWithoutInstalling
+            );
+        }
+    }
+
+    #[test]
+    fn update_requires_a_requested_successful_save() {
+        let now = Instant::now();
+        let shared = Shared::default();
+        shared.receive("close:saved");
+        assert_eq!(
+            shared.closing.get().update_action(now),
+            UpdateAction::Cancel
+        );
+        let waiting = Closing::Waiting(now + CLOSE_TIMEOUT);
+        assert_eq!(waiting.update_action(now), UpdateAction::Wait);
+        assert_eq!(
+            waiting.update_action(now + CLOSE_TIMEOUT),
+            UpdateAction::Cancel
+        );
+        shared.closing.set(waiting);
+        shared.receive("close:failed");
+        assert_eq!(
+            shared.closing.get().update_action(now),
+            UpdateAction::Cancel
+        );
+        shared.closing.set(waiting);
+        shared.receive("close:saved");
+        assert_eq!(
+            shared.closing.get().update_action(now),
+            UpdateAction::Install
+        );
     }
 
     #[test]
