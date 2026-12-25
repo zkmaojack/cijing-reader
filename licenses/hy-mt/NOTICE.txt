@@ -1,0 +1,8 @@
+Hy-MT3-1.8B by Tencent, licensed under the Apache License 2.0. The full text is in the
+licence file beside this one. The model file is distributed unmodified from
+https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF
+https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF
+
+Yujie Reader is not affiliated with, sponsored by or endorsed by Tencent.
+
+llama.cpp (MIT License), Copyright (c) 2023-2026 The ggml authors. https://github.com/ggml-org/llama.cpp

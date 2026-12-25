@@ -4,7 +4,7 @@
 
 ## ECDICT
 
-- 用途：`assets/data/ecdict.tsv`，用于离线英汉释义。
+- 用途：`assets/data/ecdict.tsv` 和 `assets/data/forms.tsv`，用于离线英汉释义和变形还原。
 - 来源：https://github.com/skywind3000/ECDICT
 - 许可：MIT License
 
@@ -72,3 +72,25 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## 在线词典和录音
+
+单词发音来自 [Free Dictionary API](https://dictionaryapi.dev/)，录音按词条提供的 Wikimedia Commons 原始文件页面和许可信息标注。录音由用户点击后在线播放，不随程序分发。
+缺少音标时通过 [FreeDictionaryAPI.com](https://freedictionaryapi.com/) 查询 [English Wiktionary](https://en.wiktionary.org/) 的发音数据，文本适用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。
+
+## CPUI
+
+Windows 主窗口及原生操作栏使用 [CPUI 0.4.3](https://github.com/DEEIX-AI/cpui)，采用 Apache-2.0 许可。分发时请一并保留 [LICENSE](licenses/cpui/LICENSE) 和 [NOTICE](licenses/cpui/NOTICE)。
+
+## 腾讯混元 Hy-MT3（可选下载）
+
+- 用途：在本机按句子选择释义。模型不包含在源码和安装包中，由用户在安装时或软件内选择下载。
+- 来源：https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF 和 https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF
+- 许可：Apache License 2.0，全文见 `licenses/hy-mt/LICENSE.txt`，下载模型时会一并保存在 `ai` 文件夹。
+- 声明：见 `licenses/hy-mt/NOTICE.txt`。语界精读与腾讯没有从属、赞助或认可关系。
+
+## llama.cpp（可选下载）
+
+- 用途：在本机 CPU 上运行上述模型，与模型一起下载。
+- 来源：https://github.com/ggml-org/llama.cpp
+- 许可：MIT License
