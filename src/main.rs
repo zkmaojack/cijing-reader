@@ -87,6 +87,9 @@ mod models;
 mod profile;
 mod speech;
 #[cfg(windows)]
+mod storage_host;
+mod store;
+#[cfg(windows)]
 mod update;
 use models::background_command;
 
@@ -3892,8 +3895,65 @@ fn url_decode(text: &str) -> String {
     String::from_utf8_lossy(&bytes).to_string()
 }
 
+static STORE: std::sync::OnceLock<store::Store> = std::sync::OnceLock::new();
+static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+fn auth_script(url: &str) -> String {
+    format!(
+        "if(window===parent && location.origin === {:?}) window.readerToken={:?};",
+        url.trim_end_matches('/'),
+        TOKEN.get().unwrap()
+    )
+}
+
+fn authorize(headers: &str, host: &str, token: &str) -> Result<usize, String> {
+    let mut lines = headers.lines();
+    let mut parts = lines.next().unwrap_or("").split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("").split('?').next().unwrap_or("");
+    let mut fields = HashMap::new();
+    for line in lines {
+        let (key, value) = line.split_once(':').ok_or("Invalid header")?;
+        let key = key.trim().to_ascii_lowercase();
+        if matches!(
+            key.as_str(),
+            "host" | "origin" | "x-yujie-token" | "content-length" | "transfer-encoding"
+        ) && fields.insert(key, value.trim()).is_some()
+        {
+            return Err("Duplicate header".into());
+        }
+    }
+    let origin = format!("http://{host}");
+    if fields.get("host") != Some(&host)
+        || fields.contains_key("transfer-encoding")
+        || fields.get("origin").is_some_and(|v| *v != origin)
+        || (method == "POST" && !fields.contains_key("origin"))
+        || ((path.starts_with("/api/") || path.starts_with("/download/"))
+            && fields.get("x-yujie-token") != Some(&token))
+    {
+        return Err("Forbidden".into());
+    }
+    let length = fields
+        .get("content-length")
+        .unwrap_or(&"0")
+        .parse::<usize>()
+        .map_err(|_| "Bad length")?;
+    let limit = if matches!(path, "/api/store" | "/api/article-info/forget") {
+        32 * 1024 * 1024
+    } else {
+        MAX_HTTP_BODY_BYTES
+    };
+    if length > limit {
+        return Err("Request too large".into());
+    }
+    Ok(length)
+}
+
 fn handle_client(mut stream: TcpStream, state: Arc<AppState>) {
     let Ok((method, path, body)) = read_request(&mut stream) else {
+        let _ = stream
+            .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
     };
     let (status, mime, body_bytes, extra_headers) = route_request(&state, &method, &path, &body);
@@ -3906,7 +3966,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>) {
         _ => "Internal Server Error",
     };
     let mut response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' https://api.dictionaryapi.dev https://freedictionaryapi.com https://commons.wikimedia.org; media-src blob: https://api.dictionaryapi.dev https://upload.wikimedia.org; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' https://api.dictionaryapi.dev https://freedictionaryapi.com https://commons.wikimedia.org; media-src blob: https://api.dictionaryapi.dev https://upload.wikimedia.org; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-src http://127.0.0.1:8765; frame-ancestors 'none'\r\nCross-Origin-Resource-Policy: same-origin\r\nReferrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
         body_bytes.len()
     );
     for header in extra_headers {
@@ -3936,20 +3996,11 @@ fn read_request(stream: &mut TcpStream) -> Result<(String, String, String), Stri
             header_end = find_subsequence(&data, b"\r\n\r\n");
             if let Some(end) = header_end {
                 let headers = String::from_utf8_lossy(&data[..end]);
-                content_length = headers
-                    .lines()
-                    .find_map(|line| {
-                        let (name, value) = line.split_once(':')?;
-                        if name.eq_ignore_ascii_case("content-length") {
-                            value.trim().parse::<usize>().ok()
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(0);
-                if content_length > MAX_HTTP_BODY_BYTES {
-                    return Err("HTTP 请求正文过大。".to_string());
-                }
+                content_length = authorize(
+                    &headers,
+                    &stream.local_addr().map_err(|e| e.to_string())?.to_string(),
+                    TOKEN.get().ok_or("No session")?,
+                )?;
             }
         }
         if let Some(end) = header_end {
@@ -3971,8 +4022,10 @@ fn read_request(stream: &mut TcpStream) -> Result<(String, String, String), Stri
     let method = request_parts.next().unwrap_or("").to_string();
     let path = request_parts.next().unwrap_or("/").to_string();
     let body_start = end + 4;
-    let body_end = body_start + content_length.min(data.len().saturating_sub(body_start));
-    let body = String::from_utf8_lossy(&data[body_start..body_end]).to_string();
+    let body_end = body_start + content_length;
+    let body = std::str::from_utf8(data.get(body_start..body_end).ok_or("Truncated request")?)
+        .map_err(|_| "Bad UTF-8")?
+        .to_string();
     Ok((method, path, body))
 }
 
@@ -3990,6 +4043,21 @@ fn route_request(
     let path = raw_path.split('?').next().unwrap_or("/");
     match (method, path) {
         ("GET", "/") | ("GET", "/index.html") => html(INDEX_HTML),
+        ("GET", "/store.js") => text(
+            include_str!("../assets/web/store.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        ("GET", "/legacy.js") => text(
+            include_str!("../assets/web/legacy.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        ("POST", "/api/store") => match STORE.get().unwrap().request(body) {
+            Ok(value) => json(200, value.to_string()),
+            Err(error) => {
+                eprintln!("Reader storage: {error}");
+                json(500, "{}".into())
+            }
+        },
         ("GET", "/i18n.js") => text(I18N_JS, "text/javascript; charset=utf-8"),
         ("GET", "/pagination.js") => text(PAGINATION_JS, "text/javascript; charset=utf-8"),
         ("GET", "/history.js") => text(HISTORY_JS, "text/javascript; charset=utf-8"),
@@ -4042,8 +4110,14 @@ fn route_request(
         }
         ("POST", "/api/article-info/forget") => {
             // Without the text to keep, a broken request would forget everything.
-            let Some(keep) = json_string(body, "keep") else {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+                return json(400, "{}".into());
+            };
+            let Some(current) = value["keep"].as_str() else {
                 return json(400, "{\"ok\":false}".to_string());
+            };
+            let Ok(keep) = STORE.get().unwrap().remaining(current) else {
+                return json(500, "{}".into());
             };
             state.local_ai.forget_except(&keep);
             json(200, "{\"ok\":true}".to_string())
@@ -4296,6 +4370,15 @@ fn main() -> Result<(), String> {
 
     let no_open = args.iter().any(|arg| arg == "--no-open");
     let (listener, port) = bind_server()?;
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret).map_err(|e| e.to_string())?;
+    let token: String = secret.iter().map(|b| format!("{b:02x}")).collect();
+    TOKEN.set(token.clone()).unwrap();
+    let root = models::data_dir().ok_or("Missing user data folder")?;
+    STORE
+        .set(store::Store::new(root.join("storage")))
+        .ok()
+        .expect("single server");
     let url = format!("http://127.0.0.1:{port}/");
 
     // A normal Windows launch hosts the complete web interface in a WebView2
@@ -4317,6 +4400,7 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
 
+    let url = format!("{url}#{token}");
     println!("语界精读 Rust 版运行中: {url}");
     if !no_open {
         open_browser(&url);
@@ -4780,8 +4864,9 @@ mod windows_gui {
                 }}, {{ once: true }});
                 "#
             );
-            let webview = match WebViewBuilder::new()
-                .with_url(url)
+            let mut context = wry::WebContext::new(super::profile::web_folder());
+            let webview = match WebViewBuilder::new_with_web_context(&mut context)
+                .with_initialization_script(super::auth_script(url))
                 .with_bounds(initial_bounds)
                 .with_initialization_script(responsive_script)
                 .with_clipboard(true)
@@ -4805,6 +4890,8 @@ mod windows_gui {
                     return Err(detail);
                 }
             };
+            super::storage_host::prepare(&webview, url).map_err(|e| e.to_string())?;
+            webview.load_url(url).map_err(|e| e.to_string())?;
             let webview_ptr = Box::into_raw(Box::new(webview));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, webview_ptr as isize);
 
@@ -5520,6 +5607,32 @@ mod windows_gui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_api_requires_host_origin_and_session() {
+        let host = "127.0.0.1:8766";
+        for route in [
+            "store",
+            "speech",
+            "speech/check",
+            "speech/download",
+            "article-info/forget",
+        ] {
+            let valid = format!(
+                "POST /api/{route} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Yujie-Token: current\r\nContent-Length: 2"
+            );
+            assert_eq!(authorize(&valid, host, "current").unwrap(), 2);
+            for bad in [
+                valid.replace("current", "old"),
+                valid.replace("Host: 127.0.0.1", "Host: bad.invalid"),
+                valid.replace("http://127.0.0.1", "https://bad.invalid"),
+                valid.replace("Origin:", "Missing:"),
+                format!("{valid}\r\nHost: {host}"),
+            ] {
+                assert!(authorize(&bad, host, "current").is_err());
+            }
+        }
+    }
     use std::sync::OnceLock;
 
     fn state() -> &'static AppState {

@@ -298,8 +298,8 @@ impl Desktop {
             let shared = self.shared.clone();
             self.view = Some(
                 WebViewBuilder::new_with_web_context(&mut self.web)
-                    .with_url(&self.url)
                     .with_bounds(bounds)
+                    .with_initialization_script(super::auth_script(&self.url))
                     .with_initialization_script("window.__CPUI_HOST__ = true;")
                     .with_clipboard(true)
                     .with_navigation_handler(move |url| {
@@ -311,6 +311,10 @@ impl Desktop {
                     })
                     .build_as_child(ui)?,
             );
+            let view = self.view.as_ref().unwrap();
+            super::storage_host::prepare(view, &self.url)
+                .map_err(|e| wry::Error::Io(std::io::Error::other(e.to_string())))?;
+            view.load_url(&self.url)?;
         }
         self.bounds = Some(size);
         Ok(())

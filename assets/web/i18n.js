@@ -605,7 +605,7 @@
 
   function readStoredLocale() {
     try {
-      return normalizeLocale(global.localStorage.getItem(STORAGE_KEY));
+      return normalizeLocale(global.readerStore.getItem(STORAGE_KEY));
     } catch (_error) {
       return DEFAULT_LOCALE;
     }
@@ -918,7 +918,7 @@
 
   function persistLocale(locale) {
     try {
-      global.localStorage.setItem(STORAGE_KEY, locale);
+      global.readerStore.setItem(STORAGE_KEY, locale);
     } catch (_error) {
       // The active interface still works when storage is unavailable.
     }

@@ -66,7 +66,7 @@ async function run(mode, english, dark, url) {
   const js = async expression => { const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true }); if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   await cdp("Page.enable"); await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
   if (mode === "host") await cdp("Page.addScriptToEvaluateOnNewDocument", { source: "window.__CPUI_HOST__=true;window.ipc={postMessage(){}};" });
-  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("yujie-tour-done-v1","1")' });
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: 'window.addEventListener("reader-storage-ready",()=>readerStore.setItem("yujie-tour-done-v1","1"))' });
   await cdp("Page.navigate", { url });
   for (let n = 0; n < 150 && !await js('typeof state!=="undefined"&&!!state.draftReady'); n++) await sleep(100);
   await js(`YujieI18n.setLocale("${english ? "en" : "zh-Hans"}");applyTheme("${dark ? "dark" : "light"}");true`);
@@ -87,8 +87,8 @@ async function run(mode, english, dark, url) {
 }
 const started = Date.now();
 try {
-  app = spawn(appPath, ["--no-open"], { cwd: work, windowsHide: true });
-  const url = await Promise.race([new Promise(r => { let s = ""; app.stdout.on("data", d => { s += d; const m = s.match(/http:\/\/\S+\//); if (m) r(m[0]); }); }), sleep(15000).then(() => { throw Error("本地服务未输出地址"); })]);
+  app = spawn(appPath, ["--no-open"], { cwd: work, windowsHide: true, env: { ...process.env, YUJIE_DATA_DIR: resolve(work, "data") } });
+  const url = await Promise.race([new Promise(r => { let s = ""; app.stdout.on("data", d => { s += d; const m = s.match(/http:\/\/\S+\/#\w+/); if (m) r(m[0]); }); }), sleep(15000).then(() => { throw Error("本地服务未输出地址"); })]);
   const profile = resolve(work, "edge-profile");
   edge = spawn(process.env.EDGE_PATH || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--disable-background-networking", "--disable-sync", "about:blank"], { windowsHide: true, stdio: "ignore" });
   const portFile = resolve(profile, "DevToolsActivePort"); for (let n = 0; n < 100 && !fs.existsSync(portFile); n++) await sleep(100); await sleep(200);

@@ -645,37 +645,13 @@
     editorState.lastHistoryAt = Date.now();
   }
 
-  // localStorage can reach its own quota while IndexedDB still has space.
-  // Keep one emergency snapshot. A failed primary save still blocks the tour.
-  let recoveryDb;
   let recoveryDraft;
-
-  function recoveryTransaction(mode, action) {
-    return new Promise((resolve, reject) => {
-      const tx = recoveryDb.transaction("draft", mode, { durability: "strict" });
-      const request = action(tx.objectStore("draft"));
-      tx.oncomplete = () => resolve(request.result);
-      tx.onabort = () => reject(tx.error);
-    });
-  }
-
-  async function readRecovery() {
-    recoveryDb = await new Promise((resolve, reject) => {
-      const request = indexedDB.open("yujie-draft-recovery", 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("draft");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    recoveryDraft = await recoveryTransaction("readonly", store => store.get("latest"));
-    return recoveryDraft;
-  }
 
   async function discardRecovery() {
     clearTimeout(editorState.draftTimer);
     editorState.paused = true;
     recoveryDraft = null;
-    // A readwrite transaction on the same store queues behind any pending save.
-    if (recoveryDb) await recoveryTransaction("readwrite", store => store.delete("latest"));
+    await readerStore.recovery("discard");
   }
 
   function saveDraft() {
@@ -683,10 +659,10 @@
     if (editorState.paused) return true;
     const draft = collectDraft();
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      readerStore.setItem(DRAFT_KEY, JSON.stringify(draft));
       if (recoveryDraft) {
         recoveryDraft = null;
-        recoveryTransaction("readwrite", store => store.delete("latest"))
+        readerStore.recovery("discard")
           .catch(error => console.warn("Recovery cleanup failed", error));
       }
       const status = $("#draftStatus");
@@ -706,20 +682,18 @@
     } catch {
       $("#draftStatus").className = "";
       $("#draftStatus").textContent = t("editor.saveFailed", "草稿保存失败");
-      if (recoveryDb) {
-        recoveryDraft = draft;
-        recoveryTransaction("readwrite", store => store.put(draft, "latest"))
-          .then(() => {
-            if (recoveryDraft === draft && !$("#draftStatus").className) {
-              $("#draftStatus").textContent = bilingual("草稿保存失败，已创建应急副本", "Draft save failed. Recovery copy saved.");
-            }
-          })
-          .catch(error => {
-            console.warn("Recovery save failed", error);
-            if (recoveryDraft !== draft) return;
-            editorState.options.showToast?.(bilingual("应急副本保存失败，请复制文章后再关闭", "Recovery failed. Copy your article before closing."));
-          });
-      }
+      recoveryDraft = draft;
+      readerStore.recovery("backup", draft)
+        .then(() => {
+          if (recoveryDraft === draft && !$("#draftStatus").className) {
+            $("#draftStatus").textContent = bilingual("草稿保存失败，已创建应急副本", "Draft save failed. Recovery copy saved.");
+          }
+        })
+        .catch(error => {
+          console.warn("Recovery save failed", error);
+          if (recoveryDraft !== draft) return;
+          editorState.options.showToast?.(bilingual("应急副本保存失败，请复制文章后再关闭", "Recovery failed. Copy your article before closing."));
+        });
       return false;
     }
   }
@@ -759,12 +733,12 @@
   // earlier versions, because saving a draft no longer writes those fields.
   function backupManualAnnotations() {
     for (const key of [DRAFT_KEY, HISTORY_KEY]) {
-      const raw = localStorage.getItem(key);
+      const raw = readerStore.getItem(key);
       const backup = key + "-before-annotation-removal";
-      if (!raw || localStorage.getItem(backup) !== null) continue;
+      if (!raw || readerStore.getItem(backup) !== null) continue;
       if (!/"annotations":\[\{|"customWords":"[^"]/.test(raw)) continue;
       try {
-        localStorage.setItem(backup, raw);
+        readerStore.setItem(backup, raw);
       } catch (error) {
         console.warn("Could not back up earlier annotations", error.name);
       }
@@ -774,10 +748,10 @@
   // The app opens blank, so that nobody else sees the last article. It moves to the history,
   // and the settings stay.
   async function openBlank() {
-    const recovery = await readRecovery().catch(error => console.warn("Recovery unavailable", error));
+    const recovery = recoveryDraft = await readerStore.recovery("recover");
     let draft;
     try {
-      draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+      draft = JSON.parse(readerStore.getItem(DRAFT_KEY) || "null");
     } catch {
       console.warn("Could not read draft");
     }

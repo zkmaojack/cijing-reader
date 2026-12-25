@@ -184,7 +184,7 @@
     clearInterval(timer);
     step = -1;
     try {
-      localStorage.setItem(DONE_KEY, "1");
+      readerStore.setItem(DONE_KEY, "1");
     } catch (error) {
       console.warn("The tour will open again next time", error.name);
     }
@@ -210,7 +210,7 @@
     },
     open,
     openOnFirstStart() {
-      if (!localStorage.getItem(DONE_KEY)) open();
+      if (!readerStore.getItem(DONE_KEY)) open();
     },
   };
 })();

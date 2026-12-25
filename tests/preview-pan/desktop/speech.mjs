@@ -42,6 +42,10 @@ const TEXT = "The schedule was shapeless and qzxvbn.\nThe closest teacher helps.
 
 async function usual() {
   const dir = prepare("ready", [MODEL, LIBRARY]); let a = await open(dir, TEXT);
+  for (const route of ["speech","speech/check","speech/download"]) {
+    const r = await fetch(new URL("/api/"+route, a.url), {method:"POST", headers:{Origin:new URL(a.url).origin}, body:"{}"});
+    check("缺少会话令牌时拒绝 "+route, r.status === 403);
+  }
   check("打开软件不启动语音进程", workers(dir) === 0);
   let r = await look(a, "schedule");
   check("美式用真人录音，英式用合成语音并标明", r[1] === "▶ 播放" && r[0] === "▶ 合成语音", r);

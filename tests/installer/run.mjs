@@ -57,8 +57,8 @@ try {
   const reg = await registry(); check("出现在已安装的应用中", reg.split(/\s+/).includes(fs.readFileSync(path.join(root, "installer/Cargo.toml"), "utf8").match(/^version = "(.+)"/m)[1]) && /uninstall\.exe/.test(reg), reg);
 
   let a = await launch(reader, app, [], { YUJIE_DATA_DIR: data }); await sleep(800);
-  const history = 'JSON.parse(localStorage["cijing-editor-history-v2"]||"[]")[0]?.draft.article', length = await a.js(history + ".length||0"); check("打开时空白", (await a.js('$("#article").value')) === ""); if (arg("--drafts")) check("首次打开把旧草稿带入历史", length > 0, length); console.log("旧文章长度", length);
-  check("草稿存到固定位置，程序旁不新建文件夹", fs.existsSync(path.join(data, "WebView2/EBWebView/Default/Local Storage")) && !fs.existsSync(reader + ".WebView2"));
+  const history = 'JSON.parse(readerStore.getItem("cijing-editor-history-v2")||"[]")[0]?.draft.article', length = await a.js(history + ".length||0"); check("打开时空白", (await a.js('$("#article").value')) === ""); if (arg("--drafts")) check("首次打开把旧草稿带入历史", length > 0, length); console.log("旧文章长度", length);
+  check("草稿存到固定位置，程序旁不新建文件夹", fs.existsSync(path.join(data, "storage/reader.db")) && !fs.existsSync(reader + ".WebView2"));
   await a.js('(()=>{const e=$("#article");e.value="The bank of the river was covered in grass. MARK";e.dispatchEvent(new Event("input",{bubbles:true}));$("#grade").value="P1";$("#grade").dispatchEvent(new Event("change",{bubbles:true}));})()');
   if (download) { await a.until('contextStatus?.state==="ready"&&!contextShown', "模型处理", 300); for (let n = 0; n < 60 && !fs.existsSync(path.join(data, "glosses-hy-mt3.tsv")); n++) await sleep(500); await sleep(600); const g = await a.js('[...$$("#previewCanvas .preview-token")].find(t=>t.querySelector(".preview-base").textContent==="bank").querySelector(".preview-zh").textContent.trim()'); check("中文和空格路径下模型可用", /岸/.test(g) && fs.existsSync(path.join(data, "glosses-hy-mt3.tsv")), g); }
   const second = spawn(reader, [], { cwd: app, env, stdio: "ignore" }); started.push(second); check("再次打开时只保留一个窗口", await ended(second) === 0 && a.child.exitCode === null);

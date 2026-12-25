@@ -57,7 +57,7 @@ async function runView(view, url) {
   await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
   const size = (w, h) => cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: view.dpr || 1, mobile: false });
   await size(view.w, view.h);
-  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("yujie-tour-done-v1","1")' });
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: 'window.addEventListener("reader-storage-ready",()=>readerStore.setItem("yujie-tour-done-v1","1"))' });
   await cdp("Page.navigate", { url });
   await until('document.readyState==="complete" && typeof state!=="undefined" && !!state.editorTools && $("#grade").options.length>0', "启动");
   await js(fs.readFileSync(resolve(here, "probe.js"), "utf8"));
@@ -180,13 +180,13 @@ async function runView(view, url) {
 
 const started = Date.now();
 try {
-  app = spawn(appPath, ["--no-open"], { cwd: work, windowsHide: true });
+  app = spawn(appPath, ["--no-open"], { cwd: work, windowsHide: true, env: { ...process.env, YUJIE_DATA_DIR: resolve(work, "data") } });
   const url = await Promise.race([
-    new Promise(r => { let s = ""; app.stdout.on("data", d => { s += d; const m = s.match(/http:\/\/\S+\//); if (m) r(m[0]); }); }),
+    new Promise(r => { let s = ""; app.stdout.on("data", d => { s += d; const m = s.match(/http:\/\/\S+\/#\w+/); if (m) r(m[0]); }); }),
     sleep(15000).then(() => { throw Error("本地服务未输出地址"); }),
   ]);
   for (const file of ["app.js", "styles.css", "pagination.js"]) {
-    const served = Buffer.from(await (await fetch(url + file)).arrayBuffer());
+    const served = Buffer.from(await (await fetch(new URL(file, url))).arrayBuffer());
     results.assets[file] = { sha256: createHash("sha256").update(served).digest("hex").slice(0, 16),
       matchesSource: served.equals(fs.readFileSync(resolve(root, "assets/web", file))) };
   }

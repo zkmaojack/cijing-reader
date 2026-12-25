@@ -28,7 +28,7 @@ const next = async a => {
   await a.js('$("#tourNext").click();true');
   await a.until(`$("#tourCount").textContent!==${JSON.stringify(was)}||!$("#tour").open`, "下一步");
 };
-const stored = a => a.js("JSON.stringify(localStorage)");
+const stored = a => a.js("JSON.stringify(readerStore)");
 const article = a => a.js('$("#article").value');
 
 async function newUser() {
