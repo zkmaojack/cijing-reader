@@ -48,6 +48,9 @@ struct Page {
     english: bool,
     has_text: bool,
     modal: bool,
+    /// The part the guided tour points at: `view`, `actions`, `reading`, `layout`, `paper`
+    /// or empty.
+    tour: String,
     pdf_busy: bool,
     docx_busy: bool,
     grades: Vec<(String, String)>,
@@ -90,6 +93,7 @@ impl Page {
             english: flag("english")?,
             has_text: flag("hasText")?,
             modal: flag("modal")?,
+            tour: text("tour")?,
             pdf_busy: flag("pdfBusy")?,
             docx_busy: flag("docxBusy")?,
             grades: text("grades")?
@@ -232,6 +236,7 @@ struct Desktop {
     panel: Option<bool>,
     was_narrow: bool,
     themed: bool,
+    tour_shown: String,
     choosing: Option<Format>,
     chosen: [Option<PathBuf>; 2],
     saved: [Option<PathBuf>; 2],
@@ -452,43 +457,54 @@ impl Desktop {
                 .children(|ui| {
                     ui.heading(tr("语界精读", "Yujie Reader"));
                     ui.spacer();
-                    if page.ready
-                        && !page.has_text
-                        && ui
-                            .button(tr("演示", "Demo"))
+                    let explained = matches!(&*page.tour, "reading" | "layout" | "paper");
+                    group(ui, page.tour == "view" || narrow && explained, |ui| {
+                        if page.ready
+                            && !page.has_text
+                            && ui
+                                .button(tr("示例", "Example"))
+                                .ghost()
+                                .disabled(locked)
+                                .clicked()
+                        {
+                            script = Some("document.getElementById('demoBtn').click()");
+                        }
+                        if ui
+                            .button(tr("引导", "Guide"))
                             .ghost()
                             .disabled(locked)
                             .clicked()
-                    {
-                        script = Some("document.getElementById('demoBtn').click()");
-                    }
-                    if ui
-                        .button(tr("English", "中文"))
-                        .ghost()
-                        .disabled(locked)
-                        .clicked()
-                    {
-                        script = Some(tr(
-                            "YujieI18n.setLocale('en')",
-                            "YujieI18n.setLocale('zh-Hans')",
-                        ));
-                    }
-                    let theme = if page.dark {
-                        tr("浅色", "Light")
-                    } else {
-                        tr("深色", "Dark")
-                    };
-                    if ui.button(theme).ghost().disabled(locked).clicked() {
-                        script = Some("document.getElementById('themeBtn').click()");
-                    }
-                    let panel = if open {
-                        tr("收起设置", "Hide settings")
-                    } else {
-                        tr("设置", "Settings")
-                    };
-                    toggle = ui.button(panel).ghost().disabled(locked).clicked();
+                        {
+                            script = Some("document.getElementById('tourBtn').click()");
+                        }
+                        if ui
+                            .button(tr("English", "中文"))
+                            .ghost()
+                            .disabled(locked)
+                            .clicked()
+                        {
+                            script = Some(tr(
+                                "YujieI18n.setLocale('en')",
+                                "YujieI18n.setLocale('zh-Hans')",
+                            ));
+                        }
+                        let theme = if page.dark {
+                            tr("浅色", "Light")
+                        } else {
+                            tr("深色", "Dark")
+                        };
+                        if ui.button(theme).ghost().disabled(locked).clicked() {
+                            script = Some("document.getElementById('themeBtn').click()");
+                        }
+                        let panel = if open {
+                            tr("收起设置", "Hide settings")
+                        } else {
+                            tr("设置", "Settings")
+                        };
+                        toggle = ui.button(panel).ghost().disabled(locked).clicked();
+                    });
                     if !narrow {
-                        actions(ui, &mut script);
+                        group(ui, page.tour == "actions", |ui| actions(ui, &mut script));
                     }
                 });
             if narrow {
@@ -497,7 +513,9 @@ impl Desktop {
                     .h(36)
                     .items_center()
                     .gap(6)
-                    .children(|ui| actions(ui, &mut script));
+                    .children(|ui| {
+                        group(ui, page.tour == "actions", |ui| actions(ui, &mut script));
+                    });
             }
         });
         if toggle {
@@ -516,7 +534,7 @@ impl Desktop {
         let fonts_open = &mut self.fonts_open;
         let mut download = false;
 
-        ui.text(tr("阅读", "Reading")).font_semibold();
+        section(ui, tr("阅读", "Reading"), page.tour == "reading");
         choice(
             ui,
             tr("学生年级", "Student grade"),
@@ -543,7 +561,7 @@ impl Desktop {
         }
         ui.separator();
 
-        ui.text(tr("排版", "Layout")).font_semibold();
+        section(ui, tr("排版", "Layout"), page.tour == "layout");
         let presets = options(&[
             ("compact", tr("紧凑排版", "Compact")),
             ("standard", tr("标准精读", "Standard")),
@@ -626,7 +644,7 @@ impl Desktop {
             });
         ui.separator();
 
-        ui.text(tr("纸张", "Paper")).font_semibold();
+        section(ui, tr("纸张", "Paper"), page.tour == "paper");
         let sizes = options(&[
             ("letter", "Letter 8.5 × 11 in"),
             ("a4", "A4 210 × 297 mm"),
@@ -780,6 +798,35 @@ fn options(items: &[(&str, &str)]) -> Vec<(String, String)> {
 
 type Edits = Vec<(&'static str, String)>;
 
+/// A heading in the settings, filled while the tour explains that section.
+fn section(ui: &mut Ui<'_>, title: &str, pointed_at: bool) {
+    if !pointed_at {
+        ui.text(title).font_semibold();
+        return;
+    }
+    let theme = ui.theme();
+    ui.row()
+        .w_fill()
+        .px(10)
+        .py(6)
+        .rounded(6)
+        .bg(theme.accent)
+        .text_color(theme.accent_foreground)
+        .children(|ui| {
+            ui.text(title).font_semibold();
+        });
+}
+
+/// Buttons in the command bar, outlined while the tour explains them.
+fn group(ui: &mut Ui<'_>, pointed_at: bool, children: impl FnOnce(&mut Ui<'_>)) {
+    let accent = ui.theme().accent;
+    let mut row = ui.row().items_center().gap(6);
+    if pointed_at {
+        row = row.rounded(6).ring(2, accent);
+    }
+    row.children(children);
+}
+
 fn choice(
     ui: &mut Ui<'_>,
     label: &str,
@@ -907,7 +954,11 @@ impl App for Desktop {
         // The page's own dialogs live inside the WebView, so it must stay visible.
         let closing = !matches!(self.shared.closing.get(), Closing::Idle);
         let locked = page.modal || closing || !page.ready;
-        let open = page.ready && self.panel.unwrap_or(width >= 1000.) && !(narrow && page.modal);
+        // The tour explains the settings beside the page, and lets the user try them.
+        let explained = matches!(&*page.tour, "reading" | "layout" | "paper");
+        let open = page.ready
+            && (self.panel.unwrap_or(width >= 1000.) || explained)
+            && !(narrow && page.modal);
         let top = if narrow { 97. } else { 53. };
         let panel = match (open, narrow) {
             (false, _) => 0.,
@@ -952,13 +1003,22 @@ impl App for Desktop {
                     .h(height - top)
                     .justify_end()
                     .children(|ui| {
-                        ui.scroll()
+                        let (_, area) = ui
+                            .scroll()
                             .w(panel)
                             .h(height - top)
                             .p(16)
                             .gap(12)
-                            .disabled(locked)
-                            .children(|ui| self.settings(ui, &page));
+                            .disabled(closing || locked && !explained)
+                            .children_with_response(|ui| self.settings(ui, &page));
+                        if self.tour_shown != page.tour {
+                            self.tour_shown.clone_from(&page.tour);
+                            match &*page.tour {
+                                "paper" => ui.scroll_to_end(&area),
+                                "reading" | "layout" => ui.set_scroll_offset(&area, 0),
+                                _ => {}
+                            }
+                        }
                     });
             }
         });
@@ -985,6 +1045,7 @@ pub fn run(url: &str) -> Result<(), String> {
         panel: None,
         was_narrow: false,
         themed: false,
+        tour_shown: String::new(),
         choosing: None,
         chosen: [None, None],
         saved: [None, None],

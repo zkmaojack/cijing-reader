@@ -30,7 +30,7 @@ const audit = `(()=>{
     if(p.l<-1||p.r>W+1)bad.push("出界 "+name(x));
     if((root(x)||dialog)&&(p.t<-1||p.b>H+1))bad.push("超出屏幕 "+name(x));
     // 历史列表的正文摘要有意用省略号。
-    if(!x.matches("textarea,#historyList p")&&x.scrollWidth>x.clientWidth+1&&x.clientWidth>0&&getComputedStyle(x).display!=="inline")bad.push("文字截断 "+name(x));
+    if(!x.matches("textarea,#historyList p,#tourCard")&&x.scrollWidth>x.clientWidth+1&&x.clientWidth>0&&getComputedStyle(x).display!=="inline")bad.push("文字截断 "+name(x));
     for(let b=a+1;b<all.length;b++){const y=all[b],q=box.get(y);if(x.contains(y)||y.contains(x)||root(x)!==root(y)||q.r-q.l<1||q.b-q.t<1)continue;
       const dx=Math.min(p.r,q.r)-Math.max(p.l,q.l),dy=Math.min(p.b,q.b)-Math.max(p.t,q.t);
       if(dx>1&&dy>1)bad.push("重叠 "+name(x)+" 与 "+name(y));
@@ -49,6 +49,7 @@ const STATES = {
   "导出完成": ['$("#resultTitle").textContent="PDF";$("#resultMeta").textContent="C:/Users/someone/Documents/A very long folder name/Another folder/Preview Pan Regression.pdf";$("#resultCard").hidden=false;true', '$("#resultCard").hidden=true;true'],
   "段落工具": ['(async()=>{const l=$$("#previewCanvas .preview-line[data-start]")[3];l.scrollIntoView({block:"center"});await new Promise(r=>setTimeout(r,120));$("#paragraphTools").hidden=true;l.dispatchEvent(new PointerEvent("pointerover",{bubbles:true}));if($("#paragraphTools").hidden)throw Error("段落工具没有出现");return true})()', "true"],
   "自定义纸张": ['for(const [i,v] of [["#pageSize","custom"],["#marginPreset","custom"],["#layoutPreset","custom"]]){$(i).value=v;$(i).dispatchEvent(new Event("input",{bubbles:true}));$(i).dispatchEvent(new Event("change",{bubbles:true}))}true', '$("#resetLayout").click();true'],
+  ...Object.fromEntries(Array.from({ length: 15 }, (_, n) => [`引导 ${n + 1}`, [`(async()=>{if(!$("#tour").open)YujieTour.open();$("#tourNext").focus();for(let k=0;k<40&&!$("#tourCount").textContent.startsWith("${n + 1} ");k++){$("#tourNext").click();await new Promise(r=>setTimeout(r,120))}if(!$("#tourCount").textContent.startsWith("${n + 1} "))throw Error("引导没有到达这一步");return true})()`, n === 14 ? '$("#tour").close();true' : "true"]])),
   "全屏预览": ["togglePreviewFocus(true);true", "togglePreviewFocus(false);true"],
 };
 let app, edge, ws; const pending = new Map(); let nextId = 0;
@@ -62,6 +63,7 @@ async function run(mode, english, dark, url) {
   const js = async expression => { const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true }); if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   await cdp("Page.enable"); await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
   if (mode === "host") await cdp("Page.addScriptToEvaluateOnNewDocument", { source: "window.__CPUI_HOST__=true;window.ipc={postMessage(){}};" });
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("yujie-tour-done-v1","1")' });
   await cdp("Page.navigate", { url });
   for (let n = 0; n < 150 && !await js('typeof state!=="undefined"&&!!state.draftReady'); n++) await sleep(100);
   await js(`YujieI18n.setLocale("${english ? "en" : "zh-Hans"}");applyTheme("${dark ? "dark" : "light"}");true`);

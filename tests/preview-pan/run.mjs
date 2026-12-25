@@ -57,6 +57,7 @@ async function runView(view, url) {
   await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
   const size = (w, h) => cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: view.dpr || 1, mobile: false });
   await size(view.w, view.h);
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: 'localStorage.setItem("yujie-tour-done-v1","1")' });
   await cdp("Page.navigate", { url });
   await until('document.readyState==="complete" && typeof state!=="undefined" && !!state.editorTools && $("#grade").options.length>0', "启动");
   await js(fs.readFileSync(resolve(here, "probe.js"), "utf8"));

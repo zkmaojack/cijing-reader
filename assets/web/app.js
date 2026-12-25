@@ -32,6 +32,8 @@ const state = {
   editorShare: null,
   paneDrag: false,
   editorTools: null,
+  /** The native part the tour points at. */
+  tour: "",
 };
 
 function showToast(message) {
@@ -68,6 +70,7 @@ function syncDesktop() {
     dark: document.documentElement.dataset.theme === "dark",
     english: window.YujieI18n.getLocale() === "en",
     hasText: $("#demoBtn").hidden,
+    tour: state.tour,
     modal: Boolean(document.querySelector("dialog[open]")),
     pdfBusy: state.pdfBusy,
     docxBusy: state.docxBusy,
@@ -149,18 +152,51 @@ async function loadProfiles() {
   updateGrade();
 }
 
-async function loadDemo() {
+async function fetchDemo() {
   const response = await fetch("/api/demo");
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "演示文本加载失败");
-  state.editorTools?.beforeDestructive("载入演示前");
+  if (!response.ok) throw new Error(data.error || "示例文章加载失败");
+  return data;
+}
+
+async function loadDemo() {
+  const data = await fetchDemo();
+  state.editorTools?.beforeDestructive("载入示例前");
   $("#title").value = data.title;
   setArticleText(data.text);
   $("#resultCard").hidden = true;
   updateArticleState();
   schedulePreview();
   state.editorTools?.notifyFieldsChanged();
-  showToast("已插入演示文本");
+  showToast("已载入示例文章");
+}
+
+function showArticle(article, paused) {
+  const previous = state.editorTools.swapArticle(article, paused);
+  $("#dictionaryPopover").hidden = true;
+  updateArticleState();
+  if ($("#article").value.trim()) schedulePreview();
+  else setPreviewEmpty();
+  return previous;
+}
+
+function wireTour() {
+  window.YujieTour.init({
+    sample: fetchDemo,
+    swap: sample => {
+      state.editorTools.saveNow();
+      return showArticle(sample, true);
+    },
+    restore: own => {
+      showArticle(own, false);
+      state.editorTools.notifyFieldsChanged();
+    },
+    highlight: part => {
+      state.tour = part;
+      syncDesktop();
+    },
+  });
+  $("#tourBtn").onclick = () => window.YujieTour.open();
 }
 
 function clearAll() {
@@ -1160,7 +1196,8 @@ async function boot() {
   });
   applyLayoutSettings();
   await loadProfiles();
-  const restored = state.editorTools.restoreDraft();
+  wireTour();
+  const restored = state.editorTools.openBlank();
   state.draftReady = true;
   updateArticleState();
   if (restored) {
@@ -1171,6 +1208,7 @@ async function boot() {
   schedulePreview();
   syncDesktop();
   watchContext();
+  window.YujieTour.openOnFirstStart();
 }
 
 // Never overwrite a previous draft with the blank form while profiles load.

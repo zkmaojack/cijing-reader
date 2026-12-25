@@ -22,7 +22,8 @@
           <h1>语界精读</h1>
         </div>
         <div class="actions">
-          <button id="demoBtn" class="button ghost" type="button">演示</button>
+          <button id="demoBtn" class="button ghost" type="button">示例</button>
+          <button id="tourBtn" class="button ghost" type="button">引导</button>
           <select id="interfaceLanguage" aria-label="软件语言" data-ui-locale>
             <option value="zh-Hans">中文</option><option value="en">English</option>
           </select>
@@ -66,7 +67,7 @@
             </div>
           </div>
 
-          <input id="title" type="text" dir="ltr" aria-label="标题" placeholder="标题，例如：Lesson 37 The Tea Rose" />
+          <input id="title" type="text" dir="ltr" aria-label="标题" placeholder="标题，例如：The Boeing 777-300ER" />
           <textarea id="article" dir="ltr" spellcheck="true" aria-labelledby="editorHeading" placeholder="在此粘贴英文文章…"></textarea>
           <footer class="panel-foot">
             <span id="textStats">0 词 · 0 句 · 0 段 · 0 分钟</span>
@@ -233,6 +234,20 @@
       </div>
     </dialog>
 
+    <dialog id="tour" aria-labelledby="tourTitle" aria-describedby="tourText" data-i18n-skip>
+      <div id="tourRing"></div>
+      <div id="tourCard">
+        <span id="tourCount"></span>
+        <h3 id="tourTitle"></h3>
+        <p id="tourText" aria-live="polite"></p>
+        <div class="dialog-actions">
+          <button id="tourSkip" class="button ghost" type="button"></button>
+          <button id="tourBack" class="button" type="button"></button>
+          <button id="tourNext" class="button primary" type="button"></button>
+        </div>
+      </div>
+    </dialog>
+
     <section id="resultCard" class="result floating" role="status" hidden>
       <div class="result-text">
         <h3 id="resultTitle">文件已生成</h3>
@@ -248,6 +263,7 @@
     <script src="/i18n.js" defer></script>
     <script src="/editor-tools.js" defer></script>
     <script src="/pagination.js" defer></script>
+    <script src="/tour.js" defer></script>
     <script src="/app.js" defer></script>
   </body>
 </html>

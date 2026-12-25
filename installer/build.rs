@@ -49,7 +49,43 @@ fn icon(out: &Path) {
     });
     let rc = rc.expect("Windows SDK resource compiler (rc.exe) was not found");
     fs::copy("../assets/brand/yujie-logo.ico", out.join("setup.ico")).unwrap();
-    fs::write(out.join("setup.rc"), "1 ICON \"setup.ico\"\r\n").unwrap();
+    // Windows shows this under Properties > Details, and security software reads it too.
+    let version = env::var("CARGO_PKG_VERSION").unwrap();
+    let numbers = format!("{},0", version.replace('.', ","));
+    let (description, file) = if env::var_os("CARGO_FEATURE_PAYLOAD").is_some() {
+        ("Yujie Reader Setup", "yujie-setup.exe")
+    } else {
+        ("Yujie Reader Uninstaller", "uninstall.exe")
+    };
+    let script = format!(
+        r#"1 ICON "setup.ico"
+1 VERSIONINFO
+FILEVERSION {numbers}
+PRODUCTVERSION {numbers}
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "zkmaojack"
+      VALUE "FileDescription", "{description}"
+      VALUE "FileVersion", "{version}"
+      VALUE "InternalName", "yujie-setup"
+      VALUE "OriginalFilename", "{file}"
+      VALUE "ProductName", "Yujie Reader"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#
+    );
+    fs::write(out.join("setup.rc"), script).unwrap();
     let status = Command::new(rc)
         .current_dir(out)
         .args(["/nologo", "/fo", "setup.res", "setup.rc"])

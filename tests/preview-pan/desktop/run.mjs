@@ -82,7 +82,7 @@ async function exportsAndCleanup() {
 async function windows() {
   const dir = folder("window"), a = await start(dir);
   await step("设置面板", async () => {
-    await press(a, "演示"); await a.until('$("#article").value.length>100', "演示");
+    await press(a, "示例"); await a.until('$("#article").value.length>100', "示例");
     await a.ui("keys", { Name: "排版模板", Path: "32" }); await a.ui("keys", { Path: "40,13" }); await sleep(300);
     check("下拉框可选排版模板", await value(a, "layoutPreset") === "compact", await value(a, "layoutPreset"));
     await a.ui("keys", { Name: "整体字号", Path: "39,39" }); await sleep(300);
@@ -124,15 +124,15 @@ async function windows() {
     check("确认框打开时原生按钮不可点", l.items.filter(x => x.type === "Button" && x.name !== "字体细节").every(x => !x.enabled), l.items.filter(x => x.enabled && x.type !== "Text").map(x => x.name));
     await a.js('$("#newArticleDialog button[autofocus]").click();true'); check("取消新建保留正文", await a.js('$("#article").value.length>100'));
     await sleep(300); await press(a, "新建文章"); await sleep(200); await a.js('$("#confirmNewArticle").click();true'); await sleep(300);
-    check("确认新建后正文清空并进入历史", await a.js('$("#article").value===""&&JSON.stringify(localStorage).includes("ebony")'));
+    check("确认新建后正文清空并进入历史", await a.js('$("#article").value===""&&JSON.stringify(localStorage).includes("fly-by-wire")'));
   });
   await a.close(); return dir;
 }
 
 async function sizes(lang) {
   const dir = folder(lang === "中文" ? "zh" : "en"), a = await start(dir);
-  await press(a, "演示"); if (lang !== "中文") { await press(a, "深色"); await press(a, "English"); }
-    for (const [w, h] of [[1440, 900], [1260, 820], [1000, 760], [820, 700], [740, 800], [460, 520]]) await step(`窗口 ${w}`, async () => {
+  await press(a, "示例"); if (lang !== "中文") { await press(a, "深色"); await press(a, "English"); }
+    for (const [w, h] of [[1440, 900], [1260, 820], [1000, 760], [820, 700], [765, 700], [740, 800], [460, 520]]) await step(`窗口 ${w}`, async () => {
       const dpi = (await a.ui()).dpi / 96, l = await a.ui("size", { W: Math.round(w * dpi), H: Math.round(h * dpi), Path: resolve(out, `window-${lang === "中文" ? "zh" : "en"}-${w}.png`) });
       const right = l.left + l.client[0] + 16, top = l.items.filter(x => x.type === "Button" && x.y < l.web[1]), bad = [];
       for (const x of l.items) if (x.x + x.w > right) bad.push("出界 " + x.name);
@@ -152,14 +152,14 @@ async function drafts(dir, a) {
     const key = await a.js(`(()=>{const k="cijing-editor-draft-v2";const d=JSON.parse(localStorage[k]);d.annotations=[{id:"n1",type:"highlight",start:0,end:8,text:"MARK-OLD"}];d.customWords="turtles=x=旧标注词";if(d.fields)d.fields.customWords=d.customWords;state.editorTools.saveNow=()=>true;window.flushDraftForClose=()=>window.ipc.postMessage("close:saved");localStorage[k]=JSON.stringify(d);return k})()`);
     await sleep(900); await a.js(`(()=>{const k=${JSON.stringify(key)},d=JSON.parse(localStorage[k]);d.annotations=[{id:"n1",type:"highlight",start:0,end:8,text:"MARK-OLD"}];d.customWords="turtles=x=旧标注词";localStorage[k]=JSON.stringify(d);return true})()`);
     await a.close(); await sleep(400); a = await start(dir); await sleep(900);
-    check("旧草稿正文保留，旧标注已备份且不显示", await a.js(`$("#article").value==="MARK-OLD turtles."&&(localStorage[${JSON.stringify(key)}+"-before-annotation-removal"]||"").includes("旧标注词")&&!$("#previewCanvas").textContent.includes("旧标注词")`), { key, article: await value(a, "article"), keys: await a.js("Object.keys(localStorage)") });
+    check("打开时空白，旧草稿进入历史，旧标注已备份", await a.js(`$("#article").value===""&&$("#title").value===""&&JSON.parse(localStorage["cijing-editor-history-v2"])[0].draft.article==="MARK-OLD turtles."&&(localStorage[${JSON.stringify(key)}+"-before-annotation-removal"]||"").includes("旧标注词")&&!$("#previewCanvas").textContent.includes("旧标注词")`), { key, article: await value(a, "article"), keys: await a.js("Object.keys(localStorage)") });
   });
   await step("立即关闭", async () => {
     // 输入后不等 700 毫秒防抖，马上向窗口投递关闭消息。
     await a.js('{const f=window.flushDraftForClose;window.flushDraftForClose=()=>{localStorage.setItem("test-at-close",$("#article").value);f()};$("#article").value="MARK-UNFLUSHED";window.__typing=setInterval(()=>{$("#article").value+=".";$("#article").dispatchEvent(new Event("input",{bubbles:true}))},100)}true');
     const code = await a.close(); await sleep(400); a = await start(dir);
-    const text = await value(a, "article"), typed = await a.js('localStorage.getItem("test-at-close")');
-    check("输入中关闭不丢字", code === 0 && typed?.length > 14 && text.startsWith(typed), { code, text, typed });
+    const text = await a.js('JSON.parse(localStorage["cijing-editor-history-v2"])[0].draft.article'), blank = await value(a, "article") === "", typed = await a.js('localStorage.getItem("test-at-close")');
+    check("输入中关闭不丢字", code === 0 && blank && typed?.length > 14 && text.startsWith(typed), { code, text, typed });
     check("关闭后不留 output", !fs.existsSync(resolve(dir, "output"))); await a.close();
   });
   return dir;

@@ -35,6 +35,8 @@
     lastUndoAt: 0,
     draftTimer: null,
     lastHistoryAt: 0,
+    // While the tour shows its sample, nothing is written.
+    paused: false,
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -540,14 +542,14 @@
     });
   }
 
-  function captureHistory(reason = "自动版本") {
-    const draft = collectDraft();
-    if (!draft.article.trim() && !draft.fields.title?.trim()) return;
+  function captureHistory(reason = "自动版本", draft = collectDraft()) {
+    if (editorState.paused) return;
+    if (!draft.article?.trim() && !draft.fields?.title?.trim()) return;
     const history = readHistory();
     if (history[0] && draftSignature(history[0].draft) === draftSignature(draft)) return;
     history.unshift({
       id: newId(),
-      timestamp: Date.now(),
+      timestamp: draft.updatedAt || Date.now(),
       reason,
       draft,
     });
@@ -557,6 +559,7 @@
 
   function saveDraft() {
     clearTimeout(editorState.draftTimer);
+    if (editorState.paused) return true;
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify(collectDraft()));
       const status = $("#draftStatus");
@@ -625,14 +628,42 @@
     }
   }
 
-  function restoreDraft() {
+  // The app opens blank, so that nobody else sees the last article. It moves to the history,
+  // and the settings stay.
+  function openBlank() {
+    let draft;
     try {
-      const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
-      backupManualAnnotations();
-      return applyDraft(draft);
+      draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
     } catch {
       return false;
     }
+    backupManualAnnotations();
+    if (!draft || typeof draft !== "object") return false;
+    const hadText = Boolean(draft.article?.trim() || draft.fields?.title?.trim());
+    try {
+      captureHistory("上次的文章", draft);
+    } catch (error) {
+      // Showing the article is better than losing it.
+      console.warn("Could not move the last article to the history", error.name);
+      return applyDraft(draft);
+    }
+    applyDraft({ ...draft, article: "", fields: { ...draft.fields, title: "" } });
+    if (saveDraft() && hadText) {
+      $("#draftStatus").className = "";
+      $("#draftStatus").textContent = bilingual("上次的文章在“历史”中", "Your last article is in History");
+    }
+    return true;
+  }
+
+  // Shows another article without touching the undo steps or the saved draft.
+  function swapArticle({ title, text }, paused) {
+    const previous = { title: $("#title").value, text: editorState.article.value };
+    clearTimeout(editorState.draftTimer);
+    editorState.paused = paused;
+    $("#title").value = title;
+    editorState.article.value = text;
+    updateStats();
+    return previous;
   }
 
   function renderHistory() {
@@ -814,7 +845,8 @@
       undo,
       redo,
       saveNow: saveDraft,
-      restoreDraft,
+      openBlank,
+      swapArticle,
       captureHistory,
       beforeDestructive(reason = "修改前") {
         captureHistory(reason);

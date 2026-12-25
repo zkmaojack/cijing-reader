@@ -53,18 +53,18 @@ try {
   check("安装的程序与构建一致", hash(reader) === hash(path.join(root, "target/claude-ui/release/yujie-reader.exe")));
   const target = (await run("powershell.exe", ["-NoProfile", "-Command", `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $a=New-Object -ComObject Shell.Application; foreach($d in 'desktop','programs'){$a.Namespace('${work}\\'+$d).ParseName('语界精读.lnk').GetLink.Path}`])).stdout.trim().split(/\r?\n/);
   check("桌面和开始菜单快捷方式指向程序", target.length === 2 && target.every(t => t.toLowerCase() === reader.toLowerCase()), target);
-  const reg = await registry(); check("出现在已安装的应用中", /DisplayVersion\s+REG_SZ\s+2\.0\.0/.test(reg) && /uninstall\.exe/.test(reg), reg);
+  const reg = await registry(); check("出现在已安装的应用中", reg.split(/\s+/).includes(fs.readFileSync(path.join(root, "installer/Cargo.toml"), "utf8").match(/^version = "(.+)"/m)[1]) && /uninstall\.exe/.test(reg), reg);
 
   let a = await launch(reader, app, [], { YUJIE_DATA_DIR: data }); await sleep(800);
-  const length = await a.js('$("#article").value.length'); if (arg("--drafts")) check("首次打开带入旧草稿", length > 0, length); console.log("旧文章长度", length);
+  const history = 'JSON.parse(localStorage["cijing-editor-history-v2"]||"[]")[0]?.draft.article', length = await a.js(history + ".length||0"); check("打开时空白", (await a.js('$("#article").value')) === ""); if (arg("--drafts")) check("首次打开把旧草稿带入历史", length > 0, length); console.log("旧文章长度", length);
   check("草稿存到固定位置，程序旁不新建文件夹", fs.existsSync(path.join(data, "WebView2/EBWebView/Default/Local Storage")) && !fs.existsSync(reader + ".WebView2"));
   await a.js('(()=>{const e=$("#article");e.value="The bank of the river was covered in grass. MARK";e.dispatchEvent(new Event("input",{bubbles:true}));$("#grade").value="P1";$("#grade").dispatchEvent(new Event("change",{bubbles:true}));})()');
-  if (download) { await a.until('contextStatus?.state==="ready"&&!contextShown', "模型处理", 300); await sleep(600); const g = await a.js('[...$$("#previewCanvas .preview-token")].find(t=>t.querySelector(".preview-base").textContent==="bank").querySelector(".preview-zh").textContent.trim()'); check("中文和空格路径下模型可用", /岸/.test(g) && fs.existsSync(path.join(data, "glosses-hy-mt3.tsv")), g); }
+  if (download) { await a.until('contextStatus?.state==="ready"&&!contextShown', "模型处理", 300); for (let n = 0; n < 60 && !fs.existsSync(path.join(data, "glosses-hy-mt3.tsv")); n++) await sleep(500); await sleep(600); const g = await a.js('[...$$("#previewCanvas .preview-token")].find(t=>t.querySelector(".preview-base").textContent==="bank").querySelector(".preview-zh").textContent.trim()'); check("中文和空格路径下模型可用", /岸/.test(g) && fs.existsSync(path.join(data, "glosses-hy-mt3.tsv")), g); }
   const second = spawn(reader, [], { cwd: app, env, stdio: "ignore" }); started.push(second); check("再次打开时只保留一个窗口", await ended(second) === 0 && a.child.exitCode === null);
   c = await open(); await press(c.pid, "下一步"); await waitFor(c.pid, /^安装$/); if (!download) await press(c.pid, "暂不安装，只用内置词典"); await press(c.pid, "安装"); const busy = await waitFor(c.pid, /正在运行/); check("程序运行时更新会提示先关闭", busy.includes("重试"), busy); await ui(c.pid, "shot", { Path: path.join(work, "5-in-use.png") });
   let pid = await uninstall(false); await press(pid, "卸载"); await waitFor(pid, /正在运行/); check("程序运行时不会卸载", fs.existsSync(reader) && fs.existsSync(path.join(app, "THIRD_PARTY_NOTICES.md"))); await press(pid, "取消");
   await a.close(); await sleep(500); await press(c.pid, "重试"); await waitFor(c.pid, /^安装完成$/, 30); check("关闭后重试，更新成功且不重新下载", !fs.readdirSync(app).some(f => f.endsWith(".new")), fs.readdirSync(app)); await press(c.pid, "关闭"); await ended(c);
-  a = await launch(reader, app, [], { YUJIE_DATA_DIR: data }); await sleep(800); check("更新后草稿还在", (await a.js('$("#article").value')).endsWith("MARK")); await a.close(); await sleep(500);
+  a = await launch(reader, app, [], { YUJIE_DATA_DIR: data }); await sleep(800); check("更新后草稿还在", (await a.js(history)).endsWith("MARK")); await a.close(); await sleep(500);
   pid = await uninstall(false); await press(pid, "卸载"); const done = await waitFor(pid, /^语界精读已卸载$/); check("卸载说明文章仍保留", done.some(n => /仍保存在这台电脑/.test(n)), done); await press(pid, "关闭");
   const left = fs.readdirSync(app).sort(); check("卸载只删除自己的文件", left.includes("我的笔记.txt") && left.every(f => f === "我的笔记.txt" || f.endsWith(".WebView2")), left);
   check("快捷方式和应用记录已删除", !fs.readdirSync(path.join(work, "desktop")).length && !fs.readdirSync(path.join(work, "programs")).length && !(await registry())); check("默认保留文章", fs.existsSync(path.join(data, "WebView2")));

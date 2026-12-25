@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const script = resolve(dirname(fileURLToPath(import.meta.url)), "uia.ps1");
 const freePort = () => new Promise(r => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 export const children = new Set();
+// 首次启动会打开操作引导。除非 env.TOUR 有值，否则先关掉它。
 export async function launch(exe, cwd, args = [], env = {}) {
   const port = await freePort(), t0 = Date.now();
   const child = spawn(exe, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, YUJIE_DATA_DIR: resolve(cwd, "data"), ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
@@ -23,6 +24,7 @@ export async function launch(exe, cwd, args = [], env = {}) {
   app.js = async expression => { const r = await app.cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   app.until = async (expr, what = expr, tries = 100) => { for (let n = 0; n < tries; n++) { if (await app.js(expr)) return true; await sleep(100); } throw Error("等待超时：" + what); };
   await app.until('typeof state!=="undefined"&&!!(state.draftReady||state.editorTools)', "启动");
+  if (!env.TOUR) await app.js('(async()=>{for(let n=0;n<30&&!localStorage["yujie-tour-done-v1"];n++){$("#tour")?.close();await new Promise(r=>setTimeout(r,100))}})()');
   app.ui = async (op = "list", opt = {}) => JSON.parse((await promisify(execFile)("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-TargetPid", String(child.pid), "-Op", op,
     ...Object.entries(opt).flatMap(([k, v]) => ["-" + k, String(v)])], { encoding: "utf8", maxBuffer: 1 << 24 })).stdout.trim());
   app.readyMs = Date.now() - t0; app.url = tab.url;

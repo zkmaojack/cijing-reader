@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const INDEX_HTML: &str = include_str!("../assets/web/index.html");
 const I18N_JS: &str = include_str!("../assets/web/i18n.js");
+const TOUR_JS: &str = include_str!("../assets/web/tour.js");
 const PAGINATION_JS: &str = include_str!("../assets/web/pagination.js");
 const APP_JS: &str = include_str!("../assets/web/app.js");
 const EDITOR_TOOLS_JS: &str = include_str!("../assets/web/editor-tools.js");
@@ -24,6 +25,7 @@ const PROFILES_TSV: &str = include_str!("../assets/data/profiles.tsv");
 const TIERS_TSV: &str = include_str!("../assets/data/tiers.tsv");
 const BASIC_WORDS: &str = include_str!("../assets/data/basic_words.txt");
 const SEED_LEXICON_TSV: &str = include_str!("../assets/data/seed_lexicon.tsv");
+const DEMO_TITLE: &str = "The Boeing 777-300ER";
 const DEMO_TEXT: &str = include_str!("../assets/data/demo.txt");
 const ECDICT_TSV: &[u8] = include_bytes!("../assets/data/ecdict.tsv");
 const CMUDICT: &[u8] = include_bytes!("../assets/data/cmudict.dict");
@@ -3942,6 +3944,7 @@ fn route_request(
         ("GET", "/") | ("GET", "/index.html") => html(INDEX_HTML),
         ("GET", "/i18n.js") => text(I18N_JS, "text/javascript; charset=utf-8"),
         ("GET", "/pagination.js") => text(PAGINATION_JS, "text/javascript; charset=utf-8"),
+        ("GET", "/tour.js") => text(TOUR_JS, "text/javascript; charset=utf-8"),
         ("GET", "/app.js") => text(APP_JS, "text/javascript; charset=utf-8"),
         ("GET", "/editor-tools.js") => text(EDITOR_TOOLS_JS, "text/javascript; charset=utf-8"),
         ("GET", "/styles.css") => text(STYLES_CSS, "text/css; charset=utf-8"),
@@ -3950,7 +3953,7 @@ fn route_request(
         ("GET", "/api/demo") => json(
             200,
             format!(
-                "{{\"title\":\"Lesson 37 The Tea Rose\",\"text\":\"{}\"}}",
+                "{{\"title\":\"{DEMO_TITLE}\",\"text\":\"{}\"}}",
                 json_escape(DEMO_TEXT)
             ),
         ),
@@ -4188,7 +4191,7 @@ fn main() -> Result<(), String> {
             &state,
             DEMO_TEXT,
             &output,
-            "Lesson 37 The Tea Rose",
+            DEMO_TITLE,
             "",
             true,
             "P4",
@@ -5234,7 +5237,7 @@ mod windows_gui {
     }
 
     unsafe fn insert_demo(data: &mut GuiData) {
-        unsafe { set_text(data.title_edit, "Lesson 37 The Tea Rose") };
+        unsafe { set_text(data.title_edit, DEMO_TITLE) };
         unsafe { set_text(data.article_edit, DEMO_TEXT) };
         let default_index = data
             .state
@@ -5777,7 +5780,7 @@ mod tests {
             state(),
             DEMO_TEXT,
             &output,
-            "Lesson 37 The Tea Rose",
+            DEMO_TITLE,
             "glittered=ˈɡlɪt.ərd=闪闪发光",
             true,
             "P4",
