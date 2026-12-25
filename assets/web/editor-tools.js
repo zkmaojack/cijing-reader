@@ -124,8 +124,8 @@
       event.inputType?.includes("Drop") ||
       event.inputType?.startsWith("delete");
     const { selectionStart, selectionEnd, value } = editorState.article;
-    // Pasting over the whole article replaces it, so the old one goes to the history first.
-    if (event.inputType === "insertFromPaste" && selectionEnd - selectionStart > Math.max(80, value.length * 0.8)) {
+    // Replacing or deleting nearly the whole article, however short, keeps the old one first.
+    if (value.trim().length > 10 && selectionEnd - selectionStart > value.trim().length * 0.8) {
       try {
         captureHistory("替换前");
       } catch (error) {
@@ -848,6 +848,7 @@
     window.YujieHistory.init({
       open: openFromHistory,
       currentDoc: () => editorState.doc,
+      current: collectDraft,
       modelReady: () => !editorState.paused && Boolean(options.modelReady?.()),
     });
     wireEditorEvents();

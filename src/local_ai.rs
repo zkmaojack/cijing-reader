@@ -66,6 +66,11 @@ impl Question {
         }
     }
 
+    /// A search is about the words in the search box and outlives a deleted article.
+    fn about_article(self) -> bool {
+        self != Self::Search
+    }
+
     /// The prompt and the most tokens to answer with.
     fn prompt(self, text: &str) -> (String, usize) {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -111,7 +116,7 @@ impl Question {
 struct Task {
     question: Question,
     text: String,
-    reply: mpsc::Sender<Result<String, Phase>>,
+    reply: mpsc::Sender<Result<String, &'static str>>,
 }
 
 enum Job {
@@ -126,9 +131,30 @@ struct Work {
     tasks: VecDeque<Task>,
     glosses: HashMap<Target, String>,
     worker_running: bool,
+    /// The sentence or article that the model reads right now.
+    reading: Option<String>,
+    /// Its article was deleted meanwhile, so the answer must not be kept.
+    discard: bool,
 }
 
 impl Work {
+    /// The next job, noted as the one the model reads until its answer is stored.
+    fn begin(&mut self) -> Option<Job> {
+        let job = self.next()?;
+        self.discard = false;
+        self.reading = match &job {
+            Job::Define((sentence, _)) => Some(sentence.clone()),
+            Job::Answer(task) => task.question.about_article().then(|| task.text.clone()),
+        };
+        Some(job)
+    }
+
+    /// Whether the finished answer may be kept.
+    fn end(&mut self) -> bool {
+        self.reading = None;
+        !std::mem::take(&mut self.discard)
+    }
+
     /// Someone waits for a search. Titles wait until every definition is done.
     fn next(&mut self) -> Option<Job> {
         if let Some(at) = self
@@ -259,23 +285,38 @@ impl LocalAi {
             self.wake_worker(&mut work);
         }
         match answer.recv_timeout(ANSWER_LIMIT) {
-            Ok(Ok(answer)) => Ok(answer),
-            Ok(Err(Phase::LowMemory)) => Err("low-memory"),
-            _ => Err("failed"),
+            Ok(answer) => answer,
+            Err(_) => Err("failed"),
         }
     }
 
-    /// Forgets the saved definitions of a deleted article, or all of them. They hold its
-    /// sentences.
-    pub fn forget(&self, article: Option<&str>) {
+    /// Forgets a deleted article, or all of them: its saved definitions, which hold its
+    /// sentences, its waiting jobs, and the answer the model is working on. Sentences that also
+    /// stand in `keep`, the open article, stay. The lock is held until the file is written, so
+    /// that no answer can slip in between.
+    pub fn forget(&self, article: Option<&str>, keep: &str) {
         let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let article = article.map(plain);
-        let mut work = self.0.lock();
-        work.glosses.retain(|(sentence, _), _| {
+        let (article, keep) = (article.map(plain), plain(keep));
+        let gone = |text: &str| {
+            let text = plain(text);
             article
                 .as_ref()
-                .is_some_and(|article| !article.contains(&plain(sentence)))
+                .is_none_or(|article| article.contains(&text))
+                && !keep.contains(&text)
+        };
+        let mut work = self.0.lock();
+        work.glosses.retain(|(sentence, _), _| !gone(sentence));
+        work.queue.retain(|(sentence, _)| !gone(sentence));
+        work.tasks.retain(|task| {
+            let drop = task.question.about_article() && gone(&task.text);
+            if drop {
+                let _ = task.reply.send(Err("forgotten"));
+            }
+            !drop
         });
+        if work.reading.as_deref().is_some_and(gone) {
+            work.discard = true;
+        }
         let Some(path) = &self.0.cache_file else {
             return;
         };
@@ -284,12 +325,7 @@ impl LocalAi {
         };
         let kept: String = text
             .lines()
-            .filter(|line| {
-                let sentence = line.splitn(3, '\t').nth(2).unwrap_or("");
-                article
-                    .as_ref()
-                    .is_some_and(|article| !article.contains(&plain(sentence)))
-            })
+            .filter(|line| !gone(line.splitn(3, '\t').nth(2).unwrap_or("")))
             .flat_map(|line| [line, "\n"])
             .collect();
         if let Err(error) = fs::write(path, kept) {
@@ -380,7 +416,7 @@ impl Inner {
             let job = {
                 let mut work = self.lock();
                 loop {
-                    if let Some(job) = work.next() {
+                    if let Some(job) = work.begin() {
                         break job;
                     }
                     if matches!(work.phase, Phase::Starting | Phase::Working) {
@@ -405,7 +441,7 @@ impl Inner {
                     if matches!(answer, Err(Phase::Failed(_))) {
                         server = None;
                     }
-                    let _ = task.reply.send(answer);
+                    self.deliver(&task, answer);
                     continue;
                 }
             };
@@ -414,13 +450,13 @@ impl Inner {
             }
             match self.define(&mut server, &mut translated, &target) {
                 Ok(gloss) => {
-                    self.remember(&target, &gloss);
-                    let mut work = self.lock();
-                    work.glosses.insert(target, gloss);
-                    work.phase = Phase::Working;
+                    if !self.store(target, gloss) {
+                        translated = None;
+                    }
                 }
                 Err(phase) => {
                     let mut work = self.lock();
+                    work.end();
                     work.queue.clear();
                     work.tasks.clear();
                     work.phase = phase;
@@ -429,6 +465,29 @@ impl Inner {
                 }
             }
         }
+    }
+
+    /// Keeps a finished definition, unless its article was deleted while the model worked.
+    /// The file is written under the lock, so [`LocalAi::forget`] sees both copies or none.
+    fn store(&self, target: Target, gloss: String) -> bool {
+        let mut work = self.lock();
+        work.phase = Phase::Working;
+        let keep = work.end();
+        if keep {
+            self.remember(&target, &gloss);
+            work.glosses.insert(target, gloss);
+        }
+        keep
+    }
+
+    fn deliver(&self, task: &Task, answer: Result<String, Phase>) {
+        let keep = self.lock().end();
+        let _ = task.reply.send(match answer {
+            _ if !keep => Err("forgotten"),
+            Ok(answer) => Ok(answer),
+            Err(Phase::LowMemory) => Err("low-memory"),
+            Err(_) => Err("failed"),
+        });
     }
 
     /// The running server, started first when needed.
@@ -808,12 +867,120 @@ mod tests {
             }),
             changed: Condvar::new(),
         }));
-        ai.forget(Some("Title\nA bank here. More."));
+        ai.forget(Some("Title\nA bank here. More."), "");
         assert_eq!(fs::read_to_string(&path).unwrap(), "sea\t海\tThe sea.\n");
         assert_eq!(ai.0.lock().glosses.len(), 1);
-        ai.forget(None);
+        ai.forget(None, "The open article. The sea.");
+        assert_eq!(ai.0.lock().glosses.len(), 1);
+        ai.forget(None, "");
         assert_eq!(fs::read_to_string(&path).unwrap(), "");
         assert!(ai.0.lock().glosses.is_empty());
+        let _ = fs::remove_file(path);
+    }
+
+    fn with_cache(name: &str) -> (LocalAi, PathBuf) {
+        let path = std::env::temp_dir().join(format!("yujie-{name}-{}.tsv", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let ai = LocalAi(Arc::new(Inner {
+            folders: Vec::new(),
+            cache_file: Some(path.clone()),
+            work: Mutex::new(Work::default()),
+            changed: Condvar::new(),
+        }));
+        (ai, path)
+    }
+
+    fn target(sentence: &str) -> Target {
+        (sentence.to_string(), "word".to_string())
+    }
+
+    #[test]
+    fn deleting_an_article_stops_its_waiting_and_running_jobs() {
+        let (ai, path) = with_cache("jobs");
+        let (gone, stays) = ("A bank here.", "The sea is wide.");
+        let mut answers = Vec::new();
+        {
+            let mut work = ai.0.lock();
+            work.queue
+                .extend([target(gone), target(gone), target(stays)]);
+            for (question, text) in [
+                (Question::Title, gone),
+                (Question::Title, stays),
+                (Question::Search, gone),
+            ] {
+                let (reply, answer) = mpsc::channel();
+                answers.push(answer);
+                work.tasks.push_back(Task {
+                    question,
+                    text: text.into(),
+                    reply,
+                });
+            }
+            // The search goes first. Then the model reads the sentence that is deleted.
+            assert!(matches!(work.begin(), Some(Job::Answer(task)) if task.text == gone));
+            work.end();
+            assert!(matches!(work.begin(), Some(Job::Define(found)) if found == target(gone)));
+        }
+        ai.forget(Some(gone), stays);
+        assert_eq!(answers[0].try_recv(), Ok(Err("forgotten")));
+        assert!(!ai.0.store(target(gone), "岸".into()));
+        assert!(ai.0.lock().glosses.is_empty() && !path.exists());
+
+        // The other article goes on as before.
+        assert!(matches!(ai.0.lock().begin(), Some(Job::Define(found)) if found == target(stays)));
+        assert!(ai.0.store(target(stays), "海".into()));
+        let Some(Job::Answer(title)) = ai.0.lock().begin() else {
+            panic!("the title of the other article is still wanted");
+        };
+        ai.forget(Some(stays), "");
+        ai.0.deliver(&title, Ok("大海".into()));
+        assert_eq!(answers[1].try_recv(), Ok(Err("forgotten")));
+        assert!(ai.0.lock().begin().is_none());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn deleting_while_definitions_arrive_leaves_nothing_behind() {
+        let (ai, path) = with_cache("race");
+        let worker = ai.clone();
+        let sentences = |name: &str| {
+            (0..200)
+                .map(|n| format!("{name} {n} ends."))
+                .collect::<Vec<_>>()
+        };
+        let (gone, stays) = (sentences("Gone"), sentences("Kept"));
+        {
+            let mut work = ai.0.lock();
+            for (a, b) in gone.iter().zip(&stays) {
+                work.queue.extend([target(a), target(b)]);
+            }
+        }
+        let (started, wait) = mpsc::channel();
+        let writer = thread::spawn(move || {
+            for count in 0.. {
+                let Some(Job::Define(found)) = worker.0.lock().begin() else {
+                    break;
+                };
+                if count == 40 {
+                    started.send(()).unwrap();
+                }
+                thread::sleep(Duration::from_micros(200));
+                worker.0.store(found, "词".into());
+            }
+        });
+        wait.recv().unwrap();
+        ai.forget(Some(&gone.join(" ")), "");
+        writer.join().unwrap();
+        let saved = parse_cache(&fs::read_to_string(&path).unwrap());
+        let work = ai.0.lock();
+        assert_eq!(saved, work.glosses);
+        assert_eq!(saved.len(), stays.len());
+        assert!(
+            saved
+                .keys()
+                .all(|(sentence, _)| sentence.starts_with("Kept"))
+        );
+        drop(work);
         let _ = fs::remove_file(path);
     }
 

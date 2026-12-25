@@ -4003,7 +4003,8 @@ fn route_request(
         ("POST", "/api/article-info/forget") => {
             let all = json_bool(body, "all") == Some(true);
             let article = json_string(body, "text").unwrap_or_default();
-            state.local_ai.forget((!all).then_some(&article));
+            let keep = json_string(body, "keep").unwrap_or_default();
+            state.local_ai.forget((!all).then_some(&article), &keep);
             json(200, "{\"ok\":true}".to_string())
         }
         ("POST", "/api/builtin-translate") => {

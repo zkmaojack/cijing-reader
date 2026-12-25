@@ -6,12 +6,12 @@
 
 保存修复（36e1920、cd0094e）由 Codex 完成，Claude 已独立复测通过。更新按钮、历史页面和顶栏整合由 Claude 完成，都放在尚未发布的 2.0.1。
 
-Codex 在 dcbf063 后将 src/desktop.rs 的关闭状态拆成 Saved 和 Discarded。仅 Saved 允许启动安装程序。放弃时取消待安装任务并退出。cargo fmt -- --check、cargo test --offline（41/41）、cargo build --release --offline 通过。用本机模拟服务器下载测试包，在等待保存时触发放弃，程序退出码 0，未启动安装窗口。请 Claude 重新打包并复测，旧包不含本次修复。
+Codex 在 dcbf063 后将 src/desktop.rs 的关闭状态拆成 Saved 和 Discarded。仅 Saved 允许启动安装程序。放弃时取消待安装任务并退出。Claude 已复测通过，tests/installer/update.mjs 中的放弃场景在修复前的版本上会失败。
 
-待 Claude 复核的两处风险（本次未修改）：
+Codex 复核发现的两处风险由 Claude 修复：
 
-- history.js 的 capture 在同一 doc 五分钟内连续自动保存两篇无关短文时会覆盖前篇。已用两句不同英文短文复现。针对全文粘贴保留替换前版本，注意相同内容去重时不要丢掉“替换前”的保护。相同标题和正文跨 doc 也会被归到旧 doc。
-- local_ai.rs 的 forget 删除已存释义，但未移除队列中的匹配任务，也未阻止正在推理的结果重新写入。建议补并发测试，让删除操作同时使相关在途任务失效，并同步磁盘和内存写入。
+- history.js 的 capture：自动版本只有在旧内容几乎都还在时才合并（contains），无关短文另起一行（unrelated）。版本超过 5 个时先去掉自动版本，留下“替换前”。相同内容再次保存为“替换前”时会改掉原来的自动标记。只有尚未保存过的新文章与某一行的最新版本完全相同，才并入那一行。编辑框中选中八成以上正文后粘贴、输入或删除，都会先存一个版本。
+- local_ai.rs 的 forget：在同一把锁内清理内存、文件、排队的释义和标题任务，并作废正在推理的结果。网页同时传来正在编辑的文章（keep），其中的句子不删。只清理历史中保存过的文字，编辑过程中写过又改掉、没有存成版本的句子要到“清空全部历史”时才清掉。
 
 - 顶栏只有新建、历史、设置、导出，不要再加按钮。导出菜单是网页的 #exportMenu，因为原生菜单会被 WebView 盖住，它打开时不算 modal。语言、深浅色、引导和更新在设置面板的“软件”一栏。
 - assets/web/history.js：历史的保存、列表、搜索和标题。每条记录的 doc 标明属于哪篇文章，粘贴了差别很大的正文会另算一篇。保留 30 篇、每篇 5 个版本、总长 250 万字符，没有 doc 的旧记录不受 5 个版本的限制。没有改动过的示例不保存。
@@ -24,7 +24,7 @@ Codex 在 dcbf063 后将 src/desktop.rs 的关闭状态拆成 Saved 和 Discarde
 - 安装程序 --update <文件夹>：等旧程序退出，覆盖原位置后自动打开，不重新下载模型，不补建已删除的桌面快捷方式。没有 uninstall.exe 的免安装副本会打开普通安装界面。
 - 发布新版本时必须上传上述文件名的安装包，标签为 v<版本>，否则旧版收不到更新。更新时同步修改 README 开头的版本号和链接。
 
-新增测试：node tests/preview-pan/desktop/history.mjs --ai（27 项，用真实模型，约一分半），node tests/tour-recovery.mjs（5 项），node tests/installer/update.mjs（17 项，用本机服务器代替 GitHub）。窗口测试请串行运行。
+新增测试：node tests/preview-pan/desktop/history.mjs --ai（38 项，用真实模型，约一分半，不加 --ai 为 32 项），node tests/tour-recovery.mjs（5 项），node tests/installer/update.mjs（18 项，用本机服务器代替 GitHub）。窗口测试请串行运行。
 
 由 Claude 完成。以下内容与本文其他段落冲突时，以本节为准。旧版本的程序、源码备份和交付记录已清理，需要时查 git 历史。
 
@@ -51,7 +51,7 @@ Codex 在 dcbf063 后将 src/desktop.rs 的关闭状态拆成 Saved 和 Discarde
 
 验证命令（先设置 $env:CARGO_TARGET_DIR="$PWD/target/claude-ui"）：
 
-1. cargo fmt --all -- --check，cargo test --offline（39 项）
+1. cargo fmt --all -- --check，cargo test --offline（43 项）
 2. powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1，输出在 target/claude-ui/dist
 3. node tests/installer/run.mjs（22 项，含真实下载约 1.4 GB，不要与其他窗口测试同时运行，草稿与端口绑定）
 4. node tests/preview-pan/run.mjs --label v2 --exe target/claude-ui/release/yujie-reader.exe（边界 120，交互与一致性 186）

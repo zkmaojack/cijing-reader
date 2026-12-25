@@ -44,6 +44,15 @@ try {
   check("文章保存失败时不更新，软件和文章都还在", a.child.exitCode === null && (await a.js('$("#article").value')) === "UNSAVED article" && fs.readFileSync(path.join(app, "THIRD_PARTY_NOTICES.md"), "utf8") === "OLD");
   await a.js('Storage.prototype.setItem=window.__set;$("#saveFailureDialog").close();true'); await sleep(300);
   await a.js(type("KEPT article. MARK")); await a.js('$("#grade").value="P1";$("#grade").dispatchEvent(new Event("change",{bubbles:true}));true');
+  // 更新正在等保存结果时，用户选择放弃修改并关闭：软件退出，但不能启动安装程序。
+  const other = path.join(work, "discard"), otherApp = path.join(other, "app"); fs.mkdirSync(otherApp, { recursive: true }); fs.copyFileSync(path.join(built, "payload/yujie-reader.exe"), path.join(otherApp, "yujie-reader.exe"));
+  const discards = async () => {
+    const b = await launch(path.join(otherApp, "yujie-reader.exe"), otherApp, [], { ...env, YUJIE_DATA_DIR: path.join(other, "data") }); await b.until("state.draftReady");
+    await b.js('window.flushDraftForClose=()=>{window.ipc.postMessage("close:discard");window.ipc.postMessage("close:saved")};true');
+    await b.ui("invoke", { Name: "检查更新" }); await see(b, /^立即更新$/); await b.ui("invoke", { Name: "立即更新" });
+    await Promise.race([b.exited, sleep(20000)]); const code = b.child.exitCode; await sleep(2500);
+    check("等待保存时放弃修改，软件正常退出，不启动安装程序", code === 0 && !(await running()).some(p => p.path.includes("setup")), { code, running: await running() });
+  };
   slow = 120; await a.ui("invoke", { Name: "检查更新" }); await see(a, /^立即更新$/); await a.ui("invoke", { Name: "立即更新" }); await see(a, /正在下载/); await a.ui("shot", { Path: path.join(work, "download.png") });
   await a.js('$("#newArticleDialog").showModal();true'); await see(a, /正在保存并更新/); await sleep(1500); check("有对话框打开时先等待，不会突然退出", a.child.exitCode === null);
   await a.js(type("KEPT article. MARK typed while downloading")); const old = fs.statSync(reader).mtimeMs; await a.js('$("#newArticleDialog").close();true');
@@ -58,6 +67,7 @@ try {
   check("不会补建已删除的桌面快捷方式", !fs.existsSync(path.join(work, "desktop/语界精读.lnk")) && fs.existsSync(path.join(work, "programs/语界精读.lnk")));
   await sleep(4500); check("旧的安装包已清理", !fs.existsSync(path.join(data, "update/yujie-reader-v2.0.0-setup.exe")), fs.readdirSync(path.join(data, "update")));
   check("安装程序已退出", !(await running()).some(p => p.path.endsWith("-setup.exe")));
+  for (const p of await running()) try { process.kill(p.id); } catch { } await sleep(800); slow = 0; await discards();
 } catch (e) { check("步骤出错", false, String(e.stderr || e.stack)); }
 finally { for (const c of children) c.kill(); for (const p of await running()) try { process.kill(p.id); } catch { } await clear(); server.close(); }
 console.log("截图保留在", work); console.log(`更新 ${results.filter(Boolean).length}/${results.length} 通过`); process.exit(results.every(Boolean) ? 0 : 1);

@@ -97,6 +97,37 @@ try {
   check("清空后只剩正在编辑的文章，旧备份也删除", list.length === 1 && list[0].now && !(await stored(a)).includes("flippers") && !(await stored(a)).includes("OLD-BACKUP"), list);
   await shot(a, "cleared");
 
+  // 每条规则单独用空的历史检查，按时间先后保存，看留下了什么。
+  const saves = (...steps) => a.js(`(()=>{localStorage.removeItem("cijing-editor-history-v2");let t=Date.now()-36e5,ids=[];for(const [doc,article,reason="自动版本",title=""] of ${JSON.stringify(steps)})ids.push(YujieHistory.capture(reason,{article,fields:{title},doc,updatedAt:t+=1000}));return {ids,list:JSON.parse(localStorage["cijing-editor-history-v2"]).map(e=>({doc:e.doc,text:e.draft.article,reason:e.reason}))}})()`);
+  await a.js('$("#historyDialog").close();true');
+  let s = await saves(["d", "The cat sleeps on my bed."], ["d", "Our train leaves at nine tomorrow."]);
+  check("五分钟内连续保存两篇无关短文，两篇都在，并分成两行", s.list.length === 2 && s.list[0].doc !== s.list[1].doc, s);
+  s = await saves(["d", "I like the red car."], ["d", "I like the old house."]);
+  check("相似的短文改动较大时保留两个版本", s.list.length === 2 && s.list[0].doc === "d", s);
+  s = await saves(["d", "The cat sleeps on my b"], ["d", "The cat sleeps on my bed."], ["d", "The cat sleeps on my bed. It is warm."]);
+  check("继续写同一篇时仍合并自动版本", s.list.length === 1, s);
+  s = await saves(["d", text("turtle")], ["d", "Every summer, female sea turtles return."]);
+  check("删掉大部分正文后，原来的全文还在", s.list.length === 2 && s.list[1].text === text("turtle"), s);
+  s = await saves(["d", "The cat sleeps on my bed."], ["d", "The cat sleeps on my bed.", "替换前"], ["d", "The cat sleeps on my bed today."]);
+  check("内容相同时也会改成“替换前”版本，之后不会被合并", s.list.length === 2 && s.list[1].reason === "替换前", s);
+  s = await saves(["d", "The cat sleeps on my bed.", "替换前"], ...Array.from({ length: 8 }, (_, i) => ["d", "The cat sleeps on my bed. " + ["one", "two", "three", "four", "five", "six", "seven", "eight"][i] + " alpha" + i + " beta" + i + " gamma" + i + " delta" + i]));
+  check("版本满了先去掉自动版本，“替换前”留下", s.list.length === 5 && s.list.some(e => e.reason === "替换前"), s);
+  s = await saves(["a", "The cat sleeps."], ["a", "The cat sleeps on my warm bed every day.", "替换前"], ["b", "Our train leaves at nine."], ["b", "The cat sleeps."]);
+  check("正在编辑的文章不会因为内容相同并入另一篇", s.ids[3] !== "a" && s.list.filter(e => e.doc === "a").length === 2, s);
+  s = await saves(["a", "The cat sleeps on my bed."], ["b", "The cat sleeps on my bed."]);
+  check("重新粘贴同一篇文章时不会多出一行", s.list.length === 1 && s.ids[1] === "a", s);
+  await a.js('localStorage.removeItem("cijing-editor-history-v2");$("#title").value="";$("#article").value="";state.editorTools.newArticle();true');
+  // 用真实的键盘输入，因为网页脚本改文字不会触发 beforeinput。不经过剪贴板，以免改动用户复制的内容。
+  const command = name => a.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "F20", commands: [name] });
+  await a.js('$("#article").focus();window.__types=[];$("#article").addEventListener("beforeinput",e=>window.__types.push(e.inputType));true');
+  for (const words of ["My dog runs fast.", "We visited London."]) {
+    await command("selectAll"); await a.cdp("Input.insertText", { text: words }); await a.js("state.editorTools.saveNow();true");
+  }
+  await command("selectAll"); await command("deleteBackward"); await a.js("state.editorTools.saveNow();true");
+  check("测试确实触发了真实输入", (await a.js('$("#article").value')) === "" && (await a.js("window.__types.length")) >= 3, await a.js("window.__types"));
+  s = await a.js('JSON.parse(localStorage["cijing-editor-history-v2"]||"[]").map(e=>e.draft.article)');
+  check("很短的文章被全选替换或删除时，原文都在历史中", s.includes("My dog runs fast.") && s.includes("We visited London."), s);
+
   // 旧版历史没有文章编号，同名的归为一篇，一条都不能少。再加 40 篇新文章检查上限。
   await a.js(`{$("#historyDialog").close();const old=Array.from({length:8},(_,i)=>({id:"o"+i,timestamp:Date.now()-864e5*(i+3),reason:"自动版本",draft:{article:"Legacy text "+i,fields:{title:"Old"}}}));localStorage["cijing-editor-history-v2"]=JSON.stringify(old);YujieHistory.capture("自动版本",{article:"Fresh",fields:{title:"New"},doc:"n",updatedAt:Date.now()})}true`);
   await press(a, "历史"); list = await rows(a);
@@ -143,7 +174,21 @@ try {
     await a.js('$$("#historyList .history-item").find(r=>r.dataset.doc==="turtle").querySelector(".history-tools .button:last-child").click();true'); await sleep(400);
     check("删除文章时一起删除标题、译文和缓存的句子", !(await a.js("YujieHistory.readNotes()")).turtle && !fs.readFileSync(cache, "utf8").includes("flippers"));
   }
-  await a.js('$("#historyDialog").close();true');
+  if (ai) {
+    // 模型正在处理时删除：先打开一篇，等第一批释义写入缓存，再换到别的文章并删除它。
+    const cache = path.join(dir, "data", "glosses-hy-mt3.tsv"), lines = () => fs.existsSync(cache) ? fs.readFileSync(cache, "utf8").split("\n") : [];
+    const story = "Penguins huddle together during freezing blizzards. Exhausted parents exchange fragile eggs carefully. Enormous glaciers surround their isolated colony. Fierce predators patrol the murky water. Hungry chicks whistle impatiently for nourishment.";
+    const about = line => /[Pp]enguins|fragile eggs|glaciers|predators|chicks/.test(line);
+    await a.js('$("#historyDialog").close();state.editorTools.newArticle();true');
+    await type(a, "", story); await a.js('state.editorTools.captureHistory();true');
+    for (let n = 0; n < 200 && lines().filter(about).length < 2; n++) await sleep(100);
+    const before = lines().filter(about).length;
+    // 不经过新的预览请求，直接删除，这样队列里还有这篇文章的词。
+    const busy = await a.js(`fetch("/api/article-info/forget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:${JSON.stringify(story)},keep:""})}).then(()=>fetch("/api/context")).then(r=>r.json())`);
+    await sleep(100); const after = lines().filter(about).length;
+    check("模型正在处理时删除，排队的词和已存的句子都清掉", before >= 2 && busy.remaining === 0 && after === 0, { before, busy, after });
+  }
+  await a.js('$("#historyDialog").open&&$("#historyDialog").close();true');
   await press(a, "English"); await press(a, "Dark"); await press(a, "History"); await shot(a, "dark-english");
   await a.js('$("#historyDialog").close();true');
   const dpi = (await a.ui()).dpi / 96;

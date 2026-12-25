@@ -50,13 +50,22 @@
   }
 
   function trim(list) {
-    const versions = new Map();
-    const kept = list.filter(entry => {
-      const doc = docOf(entry), count = versions.get(doc) || 0;
-      if (!count && versions.size >= MAX_ARTICLES) return false;
-      versions.set(doc, count + 1);
-      return !entry.doc || count < MAX_VERSIONS;
-    });
+    const kept = [], groups = new Map();
+    for (const entry of list) {
+      const doc = docOf(entry);
+      if (!groups.has(doc) && groups.size >= MAX_ARTICLES) continue;
+      groups.set(doc, [...groups.get(doc) || [], entry]);
+      kept.push(entry);
+    }
+    // Automatic versions make room first, so the text from before a replacement stays longer.
+    for (const versions of groups.values()) {
+      const counted = versions.filter(entry => entry.doc);
+      while (counted.length > MAX_VERSIONS) {
+        const automatic = counted.findLastIndex((entry, at) => at > 0 && entry.reason === AUTOMATIC);
+        const [gone] = counted.splice(automatic > 0 ? automatic : counted.length - 1, 1);
+        kept.splice(kept.indexOf(gone), 1);
+      }
+    }
     const sizes = kept.map(entry => JSON.stringify(entry).length);
     let total = sizes.reduce((sum, size) => sum + size, 0);
     // Earlier versions go first, then the oldest articles. The newest entry always stays.
@@ -72,33 +81,61 @@
     return kept;
   }
 
+  const wordsOf = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+
   // Pasting another article over the current one starts a new row.
   function unrelated(before, after) {
-    const words = text => new Set(text.toLowerCase().match(/[a-z]{4,}/g) || []);
-    const a = words(before), b = words(after), small = Math.min(a.size, b.size);
-    if (small < 12) return false;
+    const long = text => new Set(text.toLowerCase().match(/[a-z]{4,}/g) || []);
+    let a = long(before), b = long(after);
+    // Short texts have too few long words to judge by, so every word counts.
+    if (Math.min(a.size, b.size) < 12) [a, b] = [new Set(wordsOf(before)), new Set(wordsOf(after))];
+    const small = Math.min(a.size, b.size);
+    if (small < 3) return false;
     let shared = 0;
     for (const word of a) if (b.has(word)) shared++;
     return shared / small < 0.3;
+  }
+
+  // Whether nearly everything in the earlier version is still there, so that it may be replaced.
+  function contains(after, before) {
+    const text = draft => (draft.fields?.title || "") + "\n" + (draft.article || "");
+    const left = new Map(), words = wordsOf(text(before));
+    for (const word of wordsOf(text(after))) left.set(word, (left.get(word) || 0) + 1);
+    let lost = 0;
+    for (const word of words) {
+      if (left.get(word)) left.set(word, left.get(word) - 1);
+      else lost++;
+    }
+    // A word that was still being typed does not count as lost.
+    return lost <= Math.max(words.length > 3 ? 1 : 0, words.length * 0.1) || plain(text(after)).startsWith(plain(text(before)));
   }
 
   /** Saves a version and returns the id of its article, or null when there is nothing to save. */
   function capture(reason, draft) {
     if (draft.sample || (!draft.article?.trim() && !draft.fields?.title?.trim())) return null;
     const list = read(), mark = signature(draft), now = draft.updatedAt || Date.now();
-    const same = list.findIndex(entry => signature(entry.draft) === mark);
+    let doc = draft.doc || docOf({ draft });
+    const newest = list.findIndex(item => docOf(item) === doc);
+    let same = list.findIndex(item => docOf(item) === doc && signature(item.draft) === mark);
+    if (same < 0 && newest < 0) {
+      // The same article pasted again joins its row, but only while that row ends with this text.
+      const twin = list.findIndex(item => signature(item.draft) === mark);
+      if (twin >= 0 && list.findIndex(item => docOf(item) === docOf(list[twin])) === twin) same = twin;
+    }
     let entry;
     if (same >= 0) {
       [entry] = list.splice(same, 1);
-      if (same === 0) return docOf(entry);
-      entry = { ...entry, doc: docOf(entry), timestamp: now };
+      // Text about to be replaced must not stay an automatic version, which a later one may replace.
+      const keep = reason !== AUTOMATIC && entry.reason === AUTOMATIC ? reason : entry.reason;
+      if (same === 0 && keep === entry.reason) return docOf(entry);
+      entry = { ...entry, doc: docOf(entry), timestamp: now, reason: keep };
     } else {
-      let doc = draft.doc || docOf({ draft }), since = now;
-      const last = list.findIndex(item => docOf(item) === doc);
-      if (last >= 0) {
-        if (unrelated(bodyOf(list[last]), draft.article)) doc = newId();
-        // Automatic versions within the same few minutes replace each other.
-        else if (reason === AUTOMATIC && list[last].reason === AUTOMATIC && now - list[last].since < 5 * 60_000) [{ since }] = list.splice(last, 1);
+      let since = now;
+      if (newest >= 0) {
+        const last = list[newest], written = list.find(item => docOf(item) === doc && bodyOf(item).trim());
+        if (written && unrelated(bodyOf(written), draft.article || "")) doc = newId();
+        // Automatic versions within the same few minutes replace each other while nothing is lost.
+        else if (reason === AUTOMATIC && last.reason === AUTOMATIC && now - last.since < 5 * 60_000 && contains(draft, last.draft)) [{ since }] = list.splice(newest, 1);
       }
       entry = { id: newId(), timestamp: now, since, reason, doc, draft };
     }
@@ -162,6 +199,7 @@
     const doc = docOf(next.entry);
     try {
       for (const [kind, field] of next.kinds) {
+        if (!read().some(entry => docOf(entry) === doc)) break;
         const answer = await ask(kind, next.text);
         // Read again: the article may have been deleted or renamed meanwhile.
         const latest = readNotes(), old = latest[doc] || {};
@@ -172,6 +210,8 @@
       if (find("#historyDialog").open) refresh();
       schedule(open ? 50 : 1500);
     } catch (error) {
+      // The article was deleted while the model worked on it. The next one can follow.
+      if (error.message === "forgotten") return;
       pausedUntil = Date.now() + LONG_PAUSE;
       console.warn("History titles paused", error.message);
     } finally {
@@ -368,8 +408,10 @@
     localStorage.setItem(HISTORY_KEY, JSON.stringify(read().filter(entry => !docs.has(docOf(entry)))));
     removed.backups.forEach(([key]) => localStorage.removeItem(key));
     writeNotes(notes);
-    // The definitions saved for these articles contain their sentences.
-    const texts = all ? [{ all: true }] : removed.entries.map(entry => ({ text: bodyOf(entry) }));
+    // The definitions saved for these articles contain their sentences. Those that the open
+    // article shares are still needed.
+    const whole = draft => plain(draft.fields?.title) + "\n" + plain(draft.article), keep = whole(hooks.current());
+    const texts = all ? [{ all: true, keep }] : removed.entries.map(entry => ({ text: whole(entry.draft), keep }));
     texts.forEach(body => fetch("/api/article-info/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .catch(error => console.warn("Could not clear saved definitions", error)));
     say(all ? tr(`已删除 ${gone.length} 篇文章。关闭历史后无法撤销。`, `${gone.length} articles deleted. You can undo until you close History.`)
