@@ -22,5 +22,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $version = [regex]::Match((Get-Content Cargo.toml -Raw), 'version = "([^"]+)"').Groups[1].Value
 $setup = "$dist/yujie-reader-v$version-setup.exe"
 Copy-Item "$target/release/yujie-setup.exe" $setup
-"$((Get-FileHash $setup -Algorithm SHA256).Hash.ToLower())  $(Split-Path $setup -Leaf)" | Set-Content -Encoding ascii "$dist/SHA256SUMS.txt"
+# 用 LF 结尾，否则 sha256sum -c 找不到文件。
+$sum = "$((Get-FileHash $setup -Algorithm SHA256).Hash.ToLower())  $(Split-Path $setup -Leaf)`n"
+[IO.File]::WriteAllText("$dist/SHA256SUMS.txt", $sum)
 Get-ChildItem $dist | Select-Object Name, Length
