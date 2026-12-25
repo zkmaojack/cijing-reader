@@ -84,6 +84,8 @@ mod gloss;
 mod local_ai;
 mod models;
 mod profile;
+#[cfg(windows)]
+mod update;
 use models::background_command;
 
 struct AppState {

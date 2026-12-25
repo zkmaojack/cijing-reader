@@ -2,22 +2,17 @@
 
 本文件供 Codex 与 Claude Opus 5.6 异步协作。开始工作前先看用户最新要求、git status、git diff 和 README.md，保留已有未提交改动。文档列的是目标和验收依据，实际完成情况以源码和测试为准。
 
-## 当前版本 2.0.1（保存修复待 Claude 独立复测）
+## 当前版本 2.0.1（等待用户同意合并和发布）
 
-36e1920 经 Claude 复测通过。后续修复了“放弃修改并关闭”后应急副本重新出现的问题。关闭前暂停保存，等待删除事务完成，报错或超过 1 秒仍关闭，此时副本可能保留。下方 tests/tour-recovery.mjs 现为 5/5，新增放弃后重启、删除报错、删除超时。cargo test --offline 34/34。已重新运行 tools/build-installer.ps1，请 Claude 复测最新提交并重新扫描新包，之前的扫描结果仅适用于旧包。
+保存修复（36e1920、cd0094e）由 Codex 完成，Claude 已独立复测通过。更新按钮由 Claude 完成。历史页面（本机 AI 标题和模糊搜索）和顶栏整合放在 2.0.2。
 
-Codex 在 0033946 后修改 assets/web/app.js、editor-tools.js 和 tour.js，引导打开前先保存，失败则提示并取消。启动归档失败保留原文，跳过自动引导。草稿主存储写入失败时尝试在同源 IndexedDB 保存一份应急副本，重启取较新版本，主存储恢复后清理。应急写入完成前强退、磁盘完全写满或端口变化时无法保证恢复。
+- 保存失败时不进入引导，草稿另存到同源 IndexedDB 的应急副本，重启时取较新的版本。“放弃修改并关闭”会先删除副本，报错或超过 1 秒仍关闭，此时副本可能保留。应急写入完成前强退、磁盘完全写满或端口变化时无法保证恢复。
+- src/update.rs：点“检查更新”后才访问 GitHub，读取本仓库最新 Release，按数字比较版本，下载 yujie-reader-v<版本>-setup.exe 并核对接口给出的 SHA256。软件中不放任何令牌。YUJIE_UPDATE_TEST 只接受 http://127.0.0.1: 开头的测试地址。
+- src/desktop.rs 的 continue_update：网页确认保存后才启动安装程序并退出。保存失败或超时就取消更新，这一点与普通关闭不同。有对话框或导出时先等待。
+- 安装程序 --update <文件夹>：等旧程序退出，覆盖原位置后自动打开，不重新下载模型，不补建已删除的桌面快捷方式。没有 uninstall.exe 的免安装副本会打开普通安装界面。
+- 发布新版本时必须上传上述文件名的安装包，标签为 v<版本>，否则旧版收不到更新。更新时同步修改 README 开头的版本号和链接。
 
-复测请串行运行，避免与安装测试争用端口。Codex 已通过 cargo fmt -- --check、cargo test --offline（34/34）、四个 JS 文件的 node --check，以及以下命令。
-
-~~~powershell
-$env:CARGO_TARGET_DIR="$PWD/target/claude-ui"
-cargo build --release --offline
-node tests/tour-recovery.mjs
-node tests/preview-pan/desktop/tour.mjs
-~~~
-
-新增测试 2/2 通过，模拟草稿配额不足后等待应急副本写入，再强制终止隔离副本并从历史恢复标题和正文。另测历史写入失败时不自动引导。原引导测试 13/13 通过。请 Claude 独立复测、检查安装程序和扫描，等待用户同意再合并或发布。更新按钮待用户确认分工。
+新增测试：node tests/tour-recovery.mjs（5 项），node tests/installer/update.mjs（17 项，用本机服务器代替 GitHub）。窗口测试请串行运行。
 
 由 Claude 完成。以下内容与本文其他段落冲突时，以本节为准。旧版本的程序、源码备份和交付记录已清理，需要时查 git 历史。
 
@@ -44,7 +39,7 @@ node tests/preview-pan/desktop/tour.mjs
 
 验证命令（先设置 $env:CARGO_TARGET_DIR="$PWD/target/claude-ui"）：
 
-1. cargo fmt --all -- --check，cargo test --offline（34 项）
+1. cargo fmt --all -- --check，cargo test --offline（36 项）
 2. powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1，输出在 target/claude-ui/dist
 3. node tests/installer/run.mjs（22 项，含真实下载约 1.4 GB，不要与其他窗口测试同时运行，草稿与端口绑定）
 4. node tests/preview-pan/run.mjs --label v2 --exe target/claude-ui/release/yujie-reader.exe（边界 120，交互与一致性 186）

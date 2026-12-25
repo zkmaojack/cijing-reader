@@ -2,6 +2,7 @@
 //! child WebView keeps the editor, print layout, dictionary and draft state in
 //! one document. The panel shows a copy of that state and sends changes back, so
 //! there is only ever one owner of the settings.
+use super::update::{self, Problem, State, Updater};
 use super::{app_temp_dir, background_command, json_bool, json_escape, json_string};
 use cpui::{
     App, AppControl, Appearance, Bitmap, Color, FileDialog, FileDialogOutcome, Options, Theme, Ui,
@@ -240,6 +241,11 @@ struct Desktop {
     choosing: Option<Format>,
     chosen: [Option<PathBuf>; 2],
     saved: [Option<PathBuf>; 2],
+    updater: Updater,
+    /// The answer last scrolled into view.
+    update_shown: State,
+    /// The checked installer to start once the article is saved.
+    installing: Option<PathBuf>,
 }
 
 impl Desktop {
@@ -773,6 +779,161 @@ impl Desktop {
             self.edited_at = Some(Instant::now());
             ui.request_repaint_after(ECHO_DELAY);
         }
+        // The tour scrolls to the paper settings, the last part it explains.
+        if page.tour != "paper" {
+            self.software(ui, page);
+        }
+    }
+
+    fn software(&mut self, ui: &mut Ui<'_>, page: &Page) {
+        let tr = |zh: &'static str, en: &'static str| if page.english { en } else { zh };
+        ui.separator();
+        section(ui, tr("软件", "App"), false);
+        ui.text(format_args!(
+            "{} {}",
+            tr("当前版本", "Version"),
+            env!("CARGO_PKG_VERSION")
+        ))
+        .text_sm()
+        .muted();
+        let state = self.updater.state();
+        match &state {
+            State::Idle => {}
+            State::Checking => {
+                ui.text(tr("正在检查…", "Checking…")).text_sm().muted();
+            }
+            State::Latest => {
+                ui.text(tr("已是最新版本。", "You have the latest version."))
+                    .text_sm()
+                    .w_fill();
+            }
+            State::Available(release) => {
+                ui.text(format_args!(
+                    "{} {}（{:.0} MB）",
+                    tr("有新版本", "New version"),
+                    release.version,
+                    release.bytes as f64 / 1e6
+                ))
+                .font_semibold()
+                .w_fill();
+                if ui.button(tr("立即更新", "Update now")).primary().clicked() {
+                    self.updater.download(release.clone());
+                }
+                if !release.notes.is_empty() {
+                    ui.text(&release.notes).text_sm().w_fill();
+                }
+                ui.text(tr(
+                    "更新时软件会保存文章并自动重新打开。文章、历史、设置和模型都会保留，当前文章在“历史”中。",
+                    "The app saves your article and reopens by itself. Articles, history, settings and the model are kept. Your article will be in History.",
+                ))
+                .text_sm()
+                .muted()
+                .w_fill();
+            }
+            State::Downloading(release) => {
+                ui.text(tr(
+                    "正在下载，可以继续编辑…",
+                    "Downloading. You can keep editing…",
+                ))
+                .text_sm()
+                .w_fill();
+                ui.progress(update::progress(release))
+                    .aria_label(tr("更新下载进度", "Update download progress"));
+            }
+            State::Ready(_) => {
+                ui.text(tr("正在保存并更新…", "Saving and updating…"))
+                    .text_sm()
+                    .w_fill();
+            }
+            State::Failed(problem) => {
+                ui.alert(match problem {
+                    Problem::Check => tr(
+                        "暂时无法检查更新。请检查网络，稍后再试，或打开下载页面。",
+                        "Could not check for updates. Check your connection and try again later, or open the download page.",
+                    ),
+                    Problem::Download => tr(
+                        "下载没有完成，或文件不完整。当前版本不受影响。请重试，或打开下载页面。",
+                        "The download did not finish or the file is damaged. This version still works. Try again, or open the download page.",
+                    ),
+                    Problem::NotSaved => tr(
+                        "文章没有保存成功，已取消更新。请先复制文章，再重试。",
+                        "The article could not be saved, so the update was cancelled. Copy your article, then try again.",
+                    ),
+                    Problem::Start => tr(
+                        "无法启动安装程序。当前版本不受影响。请打开下载页面手动安装。",
+                        "Could not start the installer. This version still works. Install from the download page instead.",
+                    ),
+                })
+                .danger();
+                if ui
+                    .button(tr("打开下载页面", "Open the download page"))
+                    .outline()
+                    .clicked()
+                {
+                    let _ = background_command("explorer")
+                        .arg(update::RELEASES_PAGE)
+                        .spawn();
+                }
+            }
+        }
+        if matches!(state, State::Idle | State::Latest | State::Failed(_))
+            && ui
+                .button(tr("检查更新", "Check for updates"))
+                .outline()
+                .clicked()
+        {
+            self.updater.check();
+        }
+        if matches!(
+            self.updater.state(),
+            State::Checking | State::Downloading(_) | State::Ready(_)
+        ) {
+            ui.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+
+    /// Asks the page to save. The answer arrives in [`Shared::receive`].
+    fn request_save(&self) {
+        let (Some(view), Some(wake)) = (&self.view, &self.wake) else {
+            return;
+        };
+        self.shared
+            .closing
+            .set(Closing::Waiting(Instant::now() + CLOSE_TIMEOUT));
+        // A minimized window may not repaint. Wake App::update independently.
+        let wake = wake.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(CLOSE_TIMEOUT);
+            wake.wake();
+        });
+        if let Err(err) = view.evaluate_script("window.flushDraftForClose?.()") {
+            eprintln!("Cannot request draft save: {err}");
+        }
+    }
+
+    /// Starts the installer once the article is saved. Unlike closing the window, an update
+    /// never goes on without that confirmation.
+    fn continue_update(&mut self) {
+        if self.installing.is_none() {
+            return;
+        }
+        let closing = &self.shared.closing;
+        let problem = match closing.get() {
+            Closing::Waiting(deadline) if Instant::now() < deadline => return,
+            Closing::Waiting(_) | Closing::Idle => Problem::NotSaved,
+            Closing::Ready => {
+                let english = self.shared.page.borrow().english;
+                let setup = self.installing.take().unwrap_or_default();
+                match update::start(&setup, english) {
+                    Ok(()) => return,
+                    Err(error) => eprintln!("Could not start the update: {error}"),
+                }
+                Problem::Start
+            }
+        };
+        self.installing = None;
+        closing.set(Closing::Idle);
+        self.updater.fail(problem);
     }
 }
 
@@ -901,27 +1062,19 @@ fn number(
 
 impl App for Desktop {
     fn close_requested(&mut self, _: Window) -> bool {
-        let (Some(view), Some(wake)) = (&self.view, &self.wake) else {
+        let closing = self.shared.closing.get();
+        if self.view.is_none() {
             return true;
-        };
-        let closing = &self.shared.closing;
-        if !matches!(closing.get(), Closing::Idle) {
-            return closing.get().may_exit(Instant::now());
         }
-        closing.set(Closing::Waiting(Instant::now() + CLOSE_TIMEOUT));
-        // A minimized window may not repaint. Wake App::update independently.
-        let wake = wake.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(CLOSE_TIMEOUT);
-            wake.wake();
-        });
-        if let Err(err) = view.evaluate_script("window.flushDraftForClose?.()") {
-            eprintln!("Cannot request draft save: {err}");
+        if matches!(closing, Closing::Idle) {
+            self.request_save();
+            return false;
         }
-        false
+        self.installing.is_none() && closing.may_exit(Instant::now())
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
+        self.continue_update();
         let closing = self.shared.closing.get();
         if app.windows().is_empty() || closing.may_exit(Instant::now()) {
             if matches!(closing, Closing::Waiting(_)) {
@@ -983,6 +1136,17 @@ impl App for Desktop {
             self.retry_at = None;
         }
         self.handle_requests(ui, page.english);
+        // An open dialog or export is finished first.
+        if !locked
+            && !page.pdf_busy
+            && !page.docx_busy
+            && self.choosing.is_none()
+            && self.installing.is_none()
+            && let State::Ready(setup) = self.updater.state()
+        {
+            self.installing = Some(setup);
+            self.request_save();
+        }
         match self.edited_at {
             Some(at) if now - at < ECHO_DELAY => ui.request_repaint_after(ECHO_DELAY - (now - at)),
             _ => {
@@ -1011,6 +1175,14 @@ impl App for Desktop {
                             .gap(12)
                             .disabled(closing || locked && !explained)
                             .children_with_response(|ui| self.settings(ui, &page));
+                        let answer = self.updater.state();
+                        if self.update_shown != answer {
+                            // The answer appears at the end, often below the visible part.
+                            if !matches!(answer, State::Idle) {
+                                ui.scroll_to_end(&area);
+                            }
+                            self.update_shown = answer;
+                        }
                         if self.tour_shown != page.tour {
                             self.tour_shown.clone_from(&page.tour);
                             match &*page.tour {
@@ -1049,7 +1221,15 @@ pub fn run(url: &str) -> Result<(), String> {
         choosing: None,
         chosen: [None, None],
         saved: [None, None],
+        updater: Updater::default(),
+        update_shown: State::Idle,
+        installing: None,
     };
+    std::thread::spawn(|| {
+        // The installer that just updated this program may still be closing.
+        std::thread::sleep(Duration::from_secs(5));
+        update::clean();
+    });
     cpui::run(options, app).map_err(|e| e.to_string())?;
     if shared.failed.get() {
         Err("Unable to attach editor".into())

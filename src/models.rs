@@ -9,15 +9,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-struct Part {
+pub struct Part<'a> {
     /// Tried in the order of their speed at the moment.
-    urls: &'static [&'static str],
-    file: &'static str,
-    sha256: &'static str,
-    bytes: u64,
+    pub urls: &'a [&'a str],
+    pub file: &'a str,
+    pub sha256: &'a str,
+    pub bytes: u64,
 }
 
-const MODEL: Part = Part {
+const MODEL: Part<'static> = Part {
     urls: &[
         "https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF/resolve/master/Hy-MT3-1.8B-Q4_K_M.gguf",
         "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf",
@@ -26,7 +26,7 @@ const MODEL: Part = Part {
     sha256: "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
     bytes: 1_348_432_160,
 };
-const RUNTIME: Part = Part {
+const RUNTIME: Part<'static> = Part {
     urls: &[
         "https://github.com/ggml-org/llama.cpp/releases/download/b13708/llama-b13708-bin-win-cpu-x64.zip",
     ],
@@ -150,12 +150,12 @@ pub fn background_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
-fn system_tool(name: &str) -> PathBuf {
+pub fn system_tool(name: &str) -> PathBuf {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     PathBuf::from(root).join("System32").join(name)
 }
 
-fn run(command: &mut Command, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+pub fn run(command: &mut Command, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let (status, output) = output_of(command, cancel)?;
     status
         .success()
@@ -193,7 +193,7 @@ fn output_of(command: &mut Command, cancel: &AtomicBool) -> Result<(ExitStatus, 
 }
 
 /// The sources with the fastest first, from a few seconds of download each.
-fn by_speed(urls: &'static [&'static str], cancel: &AtomicBool) -> Vec<&'static str> {
+fn by_speed<'a>(urls: &[&'a str], cancel: &AtomicBool) -> Vec<&'a str> {
     if urls.len() < 2 {
         return urls.to_vec();
     }
@@ -214,7 +214,7 @@ fn by_speed(urls: &'static [&'static str], cancel: &AtomicBool) -> Vec<&'static 
 }
 
 /// Downloads one file, resuming a partial one, and checks it before use.
-fn fetch(folder: &Path, part: &Part, cancel: &AtomicBool) -> Result<PathBuf, String> {
+pub fn fetch(folder: &Path, part: &Part, cancel: &AtomicBool) -> Result<PathBuf, String> {
     let done = folder.join(part.file);
     if size(&done) == part.bytes {
         return Ok(done);

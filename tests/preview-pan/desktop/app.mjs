@@ -13,7 +13,7 @@ export async function launch(exe, cwd, args = [], env = {}) {
   const port = await freePort(), t0 = Date.now();
   const child = spawn(exe, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, YUJIE_DATA_DIR: resolve(cwd, "data"), ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
   children.add(child); child.on("exit", () => children.delete(child));
-  const app = { child, err: "" }; child.stderr.on("data", d => app.err += d);
+  const app = { child, port, err: "" }; child.stderr.on("data", d => app.err += d);
   let tab;
   for (let n = 0; n < 100 && !tab; n++) { await sleep(150); tab = await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json()).then(t => t.find(x => x.url.startsWith("http://127.0.0.1"))).catch(() => null); }
   if (!tab) throw Error("WebView2 未启动 " + app.err);

@@ -5,13 +5,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Name, size and compressed bytes of each file.
 const PAYLOAD: &[(&str, usize, &[u8])] = include!(concat!(env!("OUT_DIR"), "/payload.rs"));
 const WEBVIEW_PAGE: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
 /// Room for the program itself and a margin.
 const PROGRAM_SPACE: u64 = 300_000_000;
+/// How long an update waits for the program that started it to close.
+const CLOSING_TIME: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -54,24 +56,41 @@ struct Wizard {
     shared: Arc<Shared>,
     english: bool,
     themed: bool,
+    /// Started by the program itself: replace it in its folder and open it again.
+    updating: bool,
 }
 
 pub fn run() -> Result<(), String> {
-    let english = prefers_english();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let english = match args.last().and_then(|arg| arg.to_str()) {
+        Some("--en") => true,
+        Some("--zh") => false,
+        _ => prefers_english(),
+    };
+    let update = match &args[..] {
+        [flag, folder, ..] if flag == "--update" => {
+            Some(PathBuf::from(folder)).filter(|folder| folder.join(PROGRAM).is_file())
+        }
+        _ => None,
+    };
+    let updating = update.is_some();
     let previous = system::registered_folder().filter(|folder| folder.is_dir());
     let app = Wizard {
         page: Page::Folder,
-        folder: previous
+        folder: update
+            .or(previous)
             .unwrap_or_else(system::default_folder)
             .display()
             .to_string(),
-        desktop: true,
-        model: true,
+        // An update does not bring back a shortcut that was deleted.
+        desktop: !updating || system::has_desktop_shortcut(),
+        model: !updating,
         problem: None,
         webview: system::has_webview(),
         shared: Arc::default(),
         english,
         themed: false,
+        updating,
     };
     let title = if english {
         "Install Yujie Reader"
@@ -105,7 +124,23 @@ fn own_folder(chosen: &Path) -> PathBuf {
     }
 }
 
-fn write_program(folder: &Path, desktop: bool, english: bool) -> Result<(), String> {
+/// Replaces `target`, trying again until `deadline` while the old program is still closing.
+fn replace(new: &Path, target: &Path, deadline: Instant) -> std::io::Result<()> {
+    loop {
+        match fs::rename(new, target) {
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(200)),
+            result => return result,
+        }
+    }
+}
+
+fn write_program(
+    folder: &Path,
+    desktop: bool,
+    english: bool,
+    wait: Duration,
+) -> Result<(), String> {
+    let deadline = Instant::now() + wait;
     let mut total = 0;
     for (name, size, packed) in PAYLOAD {
         let data = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(packed, *size)
@@ -115,7 +150,7 @@ fn write_program(folder: &Path, desktop: bool, english: bool) -> Result<(), Stri
         // Written aside and renamed, so a failed update leaves the old program working.
         let writing = folder.join(format!("{name}.new"));
         fs::write(&writing, data).map_err(|err| err.to_string())?;
-        if let Err(error) = fs::rename(&writing, &target) {
+        if let Err(error) = replace(&writing, &target, deadline) {
             let _ = fs::remove_file(writing);
             return Err(if target.exists() {
                 let hint = if english {
@@ -184,8 +219,14 @@ impl Wizard {
         let shared = Arc::new(Shared::default());
         self.shared = shared.clone();
         let (desktop, english, model) = (self.desktop, self.english, self.model);
+        let updating = self.updating;
         thread::spawn(move || {
-            let result = write_program(&folder, desktop, english).and_then(|()| {
+            let wait = if updating {
+                CLOSING_TIME
+            } else {
+                Duration::ZERO
+            };
+            let result = write_program(&folder, desktop, english, wait).and_then(|()| {
                 shared.lock().program_ready = true;
                 waker.wake();
                 if model {
@@ -317,6 +358,10 @@ impl Wizard {
         };
         if finished {
             self.page = Page::Done;
+            if self.updating {
+                self.open_program();
+                ui.quit();
+            }
             ui.request_repaint();
             return;
         }
@@ -324,6 +369,11 @@ impl Wizard {
             self.tr(
                 "程序已安装，正在下载模型",
                 "Installed. Downloading the model",
+            )
+        } else if self.updating {
+            self.tr(
+                "正在更新，完成后会自动打开",
+                "Updating. The app opens when this is done",
             )
         } else {
             self.tr("正在安装程序", "Installing the program")
@@ -347,6 +397,12 @@ impl Wizard {
             }
             None => ui.request_repaint_after(Duration::from_millis(300)),
         }
+    }
+
+    fn open_program(&self) {
+        let _ = std::process::Command::new(Path::new(&self.folder).join(PROGRAM))
+            .current_dir(&self.folder)
+            .spawn();
     }
 
     fn done_page(&mut self, ui: &mut Ui<'_>) {
@@ -419,10 +475,7 @@ impl Wizard {
                 }
                 let label = self.tr("打开语界精读", "Open Yujie Reader");
                 if ui.button(label).primary().clicked() {
-                    let program = Path::new(&self.folder).join(PROGRAM);
-                    let _ = std::process::Command::new(program)
-                        .current_dir(&self.folder)
-                        .spawn();
+                    self.open_program();
                     ui.quit();
                 }
             }
@@ -447,6 +500,9 @@ impl App for Wizard {
         if !self.themed {
             self.themed = true;
             set_theme(ui);
+            if self.updating {
+                self.start(ui.waker());
+            }
         }
         let (_, height) = ui.window_size();
         ui.column().w_fill().h(height).gap(0).children(|ui| {
