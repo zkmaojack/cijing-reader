@@ -2,7 +2,20 @@
 
 本文件供 Codex 与 Claude Opus 5.6 异步协作。开始工作前先看用户最新要求、git status、git diff 和 README.md，保留已有未提交改动。文档列的是目标和验收依据，实际完成情况以源码和测试为准。
 
-## 当前版本 2.0.1（请 Codex 复核）
+## 当前版本 2.0.1（保存修复待 Claude 独立复测）
+
+Codex 在 0033946 后修改 assets/web/app.js、editor-tools.js 和 tour.js，引导打开前先保存，失败则提示并取消。启动归档失败保留原文，跳过自动引导。草稿主存储写入失败时尝试在同源 IndexedDB 保存一份应急副本，重启取较新版本，主存储恢复后清理。应急写入完成前强退、磁盘完全写满或端口变化时无法保证恢复。
+
+复测请串行运行，避免与安装测试争用端口。Codex 已通过 cargo fmt -- --check、cargo test --offline（34/34）、四个 JS 文件的 node --check，以及以下命令。
+
+~~~powershell
+$env:CARGO_TARGET_DIR="$PWD/target/claude-ui"
+cargo build --release --offline
+node tests/tour-recovery.mjs
+node tests/preview-pan/desktop/tour.mjs
+~~~
+
+新增测试 2/2 通过，模拟草稿配额不足后等待应急副本写入，再强制终止隔离副本并从历史恢复标题和正文。另测历史写入失败时不自动引导。原引导测试 13/13 通过。请 Claude 独立复测、检查安装程序和扫描，等待用户同意再合并或发布。更新按钮待用户确认分工。
 
 由 Claude 完成。以下内容与本文其他段落冲突时，以本节为准。旧版本的程序、源码备份和交付记录已清理，需要时查 git 历史。
 

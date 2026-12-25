@@ -182,11 +182,16 @@ function showArticle(article, paused) {
 
 function wireTour() {
   window.YujieTour.init({
-    sample: fetchDemo,
-    swap: sample => {
-      state.editorTools.saveNow();
-      return showArticle(sample, true);
+    beforeOpen() {
+      if (!state.draftReady) return false;
+      if (state.editorTools.saveNow()) return true;
+      showToast(window.YujieI18n?.getLocale() === "en"
+        ? "Could not save the draft. Guide cancelled. Keep this window open and copy your article."
+        : "草稿保存失败，未启动引导。请先复制文章，暂勿关闭窗口。");
+      return false;
     },
+    sample: fetchDemo,
+    swap: sample => showArticle(sample, true),
     restore: own => {
       showArticle(own, false);
       state.editorTools.notifyFieldsChanged();
@@ -1197,7 +1202,7 @@ async function boot() {
   applyLayoutSettings();
   await loadProfiles();
   wireTour();
-  const restored = state.editorTools.openBlank();
+  const { restored, allowTour } = await state.editorTools.openBlank();
   state.draftReady = true;
   updateArticleState();
   if (restored) {
@@ -1208,7 +1213,7 @@ async function boot() {
   schedulePreview();
   syncDesktop();
   watchContext();
-  window.YujieTour.openOnFirstStart();
+  if (allowTour) window.YujieTour.openOnFirstStart();
 }
 
 // Never overwrite a previous draft with the blank form while profiles load.

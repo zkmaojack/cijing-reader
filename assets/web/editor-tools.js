@@ -557,11 +557,42 @@
     editorState.lastHistoryAt = Date.now();
   }
 
+  // localStorage can reach its own quota while IndexedDB still has space.
+  // Keep one emergency snapshot. A failed primary save still blocks the tour.
+  let recoveryDb;
+  let recoveryDraft;
+
+  function recoveryTransaction(mode, action) {
+    return new Promise((resolve, reject) => {
+      const tx = recoveryDb.transaction("draft", mode, { durability: "strict" });
+      const request = action(tx.objectStore("draft"));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  async function readRecovery() {
+    recoveryDb = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("yujie-draft-recovery", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("draft");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    recoveryDraft = await recoveryTransaction("readonly", store => store.get("latest"));
+    return recoveryDraft;
+  }
+
   function saveDraft() {
     clearTimeout(editorState.draftTimer);
     if (editorState.paused) return true;
+    const draft = collectDraft();
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(collectDraft()));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      if (recoveryDraft) {
+        recoveryDraft = null;
+        recoveryTransaction("readwrite", store => store.delete("latest"))
+          .catch(error => console.warn("Recovery cleanup failed", error));
+      }
       const status = $("#draftStatus");
       status.className = "saved";
       const time =
@@ -579,6 +610,20 @@
     } catch {
       $("#draftStatus").className = "";
       $("#draftStatus").textContent = t("editor.saveFailed", "草稿保存失败");
+      if (recoveryDb) {
+        recoveryDraft = draft;
+        recoveryTransaction("readwrite", store => store.put(draft, "latest"))
+          .then(() => {
+            if (recoveryDraft === draft && !$("#draftStatus").className) {
+              $("#draftStatus").textContent = bilingual("草稿保存失败，已创建应急副本", "Draft save failed. Recovery copy saved.");
+            }
+          })
+          .catch(error => {
+            console.warn("Recovery save failed", error);
+            if (recoveryDraft !== draft) return;
+            editorState.options.showToast?.(bilingual("应急副本保存失败，请复制文章后再关闭", "Recovery failed. Copy your article before closing."));
+          });
+      }
       return false;
     }
   }
@@ -630,29 +675,39 @@
 
   // The app opens blank, so that nobody else sees the last article. It moves to the history,
   // and the settings stay.
-  function openBlank() {
+  async function openBlank() {
+    const recovery = await readRecovery().catch(error => console.warn("Recovery unavailable", error));
     let draft;
     try {
       draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
     } catch {
-      return false;
+      console.warn("Could not read draft");
     }
-    backupManualAnnotations();
-    if (!draft || typeof draft !== "object") return false;
+    if (recovery && (!draft || recovery.updatedAt >= (draft.updatedAt || 0))) draft = recovery;
+    try {
+      backupManualAnnotations();
+    } catch (error) {
+      console.warn("Legacy storage unavailable", error);
+    }
+    if (!draft || typeof draft !== "object") return { restored: false, allowTour: true };
     const hadText = Boolean(draft.article?.trim() || draft.fields?.title?.trim());
     try {
       captureHistory("上次的文章", draft);
     } catch (error) {
       // Showing the article is better than losing it.
       console.warn("Could not move the last article to the history", error.name);
-      return applyDraft(draft);
+      applyDraft(draft);
+      $("#draftStatus").className = "";
+      $("#draftStatus").textContent = bilingual("历史保存失败，已保留原文章", "History save failed. Your article is still open.");
+      return { restored: true, allowTour: false };
     }
     applyDraft({ ...draft, article: "", fields: { ...draft.fields, title: "" } });
-    if (saveDraft() && hadText) {
+    const saved = saveDraft();
+    if (saved && hadText) {
       $("#draftStatus").className = "";
       $("#draftStatus").textContent = bilingual("上次的文章在“历史”中", "Your last article is in History");
     }
-    return true;
+    return { restored: true, allowTour: saved };
   }
 
   // Shows another article without touching the undo steps or the saved draft.

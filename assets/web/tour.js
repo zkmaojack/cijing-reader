@@ -169,7 +169,7 @@
   }
 
   function open() {
-    if (document.querySelector("dialog[open]")) return;
+    if (document.querySelector("dialog[open]") || !hooks.beforeOpen()) return;
     dialog().showModal();
     timer = setInterval(place, 250);
     go(0);
