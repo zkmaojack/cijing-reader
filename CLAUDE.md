@@ -11,7 +11,7 @@ Codex 在 dcbf063 后将 src/desktop.rs 的关闭状态拆成 Saved 和 Discarde
 Codex 复核发现的两处风险由 Claude 修复：
 
 - history.js 的 capture：自动版本只有在旧内容几乎都还在时才合并（contains），无关短文另起一行（unrelated）。版本超过 5 个时先去掉自动版本，留下“替换前”。相同内容再次保存为“替换前”时会改掉原来的自动标记。只有尚未保存过的新文章与某一行的最新版本完全相同，才并入那一行。编辑框中选中八成以上正文后粘贴、输入或删除，都会先存一个版本。
-- local_ai.rs 的 forget_except（2.0.2 起代替 forget）：网页传来剩下的全部文章（keep，含正在编辑的），其中没有的句子一律清掉，所以没有存成版本的旧句子也会删除。在同一把锁内清理内存、文件、排队的释义和标题任务，并作废正在推理的结果。历史如果改存别处，history.js 的 forgetSentences 仍须传入全部剩下的文章，漏传的文章要重新生成释义。
+- local_ai.rs 的 forget_except（2.0.2 起代替 forget）：网页传来剩下的全部文章（keep，含正在编辑的），其中没有的句子一律清掉，所以没有存成版本的旧句子也会删除。全文比对在加锁前完成，再在同一把锁内清理内存、文件、排队的释义和标题任务，并作废正在推理的结果。请求上限为 4 MB，150 万中文字符会超出，统一存储后改由 Rust 直接读取剩下的历史。历史如果改存别处，history.js 的 forgetSentences 仍须传入全部剩下的文章，漏传的文章要重新生成释义。
 
 接下来（2.0.2）。官网由用户自己更新，不要改 website/ 和 zkmaojack.github.io：
 
@@ -58,7 +58,7 @@ Codex 复核发现的两处风险由 Claude 修复：
 
 验证命令（先设置 $env:CARGO_TARGET_DIR="$PWD/target/claude-ui"）：
 
-1. cargo fmt --all -- --check，cargo test --offline（43 项）
+1. cargo fmt --all -- --check，cargo test --offline（44 项）
 2. powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1，输出在 target/claude-ui/dist
 3. node tests/installer/run.mjs（22 项，含真实下载约 1.4 GB，不要与其他窗口测试同时运行，草稿与端口绑定）
 4. node tests/preview-pan/run.mjs --label v2 --exe target/claude-ui/release/yujie-reader.exe（边界 120，交互与一致性 186）

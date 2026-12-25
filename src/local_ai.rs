@@ -8,7 +8,7 @@
 use super::models::{self, data_dir};
 use super::{background_command, json_escape, json_string};
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -293,8 +293,8 @@ impl LocalAi {
     /// Forgets everything that does not stand in `keep`, the text of every article that is
     /// left: saved definitions, which hold sentences, waiting jobs, and the answer the model is
     /// working on. Comparing with what is left also finds sentences that were rewritten before
-    /// any version of them was saved. The lock is held until the file is written, so that no
-    /// answer can slip in between.
+    /// any version of them was saved. The slow comparison runs before the lock is taken. The
+    /// lock is then held until the file is written, so that no answer can slip in between.
     pub fn forget_except(&self, keep: &str) {
         let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         let keep = plain(keep);
@@ -309,6 +309,21 @@ impl LocalAi {
             known.borrow_mut().insert(text, gone);
             gone
         };
+        // What arrives after this copy is compared under the lock. That is a few sentences.
+        let saved: HashSet<String> = {
+            let work = self.0.lock();
+            let sentences = work.glosses.keys().chain(&work.queue);
+            sentences.map(|(sentence, _)| sentence.clone()).collect()
+        };
+        let on_disk = self.0.cache_file.as_deref().map(fs::read_to_string);
+        for line in on_disk.iter().flatten().flat_map(|text| text.lines()) {
+            gone(line.splitn(3, '\t').nth(2).unwrap_or(""));
+        }
+        for sentence in &saved {
+            gone(sentence);
+        }
+        #[cfg(test)]
+        let locked = Instant::now();
         let mut work = self.0.lock();
         work.glosses.retain(|(sentence, _), _| !gone(sentence));
         work.queue.retain(|(sentence, _)| !gone(sentence));
@@ -336,6 +351,8 @@ impl LocalAi {
         if let Err(error) = fs::write(path, kept) {
             eprintln!("Could not clear saved definitions: {error}");
         }
+        #[cfg(test)]
+        LOCKED_FOR.set(locked.elapsed());
     }
 
     pub fn download(&self) {
@@ -779,8 +796,47 @@ impl Server {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// How long the last [`LocalAi::forget_except`] kept others waiting.
+    static LOCKED_FOR: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forgetting_beside_a_full_history_hardly_blocks_the_model() {
+        let (ai, path) = with_cache("large");
+        // The fullest cache and history that the app allows, with four words per sentence.
+        let sentence = |n: usize| format!("Sentence {n} is about the long walk home from school.");
+        let mut file = String::new();
+        for n in 0..CACHE_LIMIT / 4 {
+            for word in ["sentence", "long", "walk", "school"] {
+                file += &format!("{word}\t词\t{}\n", sentence(n));
+            }
+        }
+        fs::write(&path, &file).unwrap();
+        ai.0.lock().glosses = parse_cache(&file);
+        // Every second sentence is still in an article, at the far end of the history.
+        let mut keep = "Other words fill the history of this reader. ".repeat(55_000);
+        for n in (0..CACHE_LIMIT / 4).step_by(2) {
+            keep += &sentence(n);
+            keep.push(' ');
+        }
+        let started = Instant::now();
+        ai.forget_except(&keep);
+        let (all, locked) = (started.elapsed(), LOCKED_FOR.get());
+        println!("{} characters: {all:?}, locked for {locked:?}", keep.len());
+        assert_eq!(ai.0.lock().glosses.len(), CACHE_LIMIT / 2);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap().lines().count(),
+            CACHE_LIMIT / 2
+        );
+        // Comparing takes far longer than deleting. A share is steadier than a time limit.
+        assert!(locked < all / 2, "locked for {locked:?} of {all:?}");
+        let _ = fs::remove_file(path);
+    }
 
     #[test]
     fn answers_become_short_glosses() {
