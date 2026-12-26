@@ -53,7 +53,7 @@ try {
     await Promise.race([b.exited, sleep(20000)]); const code = b.child.exitCode; await sleep(2500);
     check("等待保存时放弃修改，软件正常退出，不启动安装程序", code === 0 && !(await running()).some(p => p.path.includes("setup")), { code, running: await running() });
   };
-  slow = 120; await a.ui("invoke", { Name: "检查更新" }); await see(a, /^立即更新$/); await a.ui("invoke", { Name: "立即更新" }); await see(a, /正在下载/); await a.ui("shot", { Path: path.join(work, "download.png") });
+  slow = 400; await a.ui("invoke", { Name: "检查更新" }); await see(a, /^立即更新$/); await a.ui("invoke", { Name: "立即更新" }); await see(a, /正在下载/); await a.ui("shot", { Path: path.join(work, "download.png") });
   await a.js('$("#newArticleDialog").showModal();true'); await see(a, /正在保存并更新/); await sleep(1500); check("有对话框打开时先等待，不会突然退出", a.child.exitCode === null);
   await a.js(type("KEPT article. MARK typed while downloading")); const old = fs.statSync(reader).mtimeMs; await a.js('$("#newArticleDialog").close();true');
   await Promise.race([a.exited, sleep(8000)]); check("保存后旧版自动退出", a.child.exitCode === 0, a.child.exitCode);

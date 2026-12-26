@@ -2,7 +2,9 @@
 
 本文件供 Codex 与 Claude Opus 5.6 异步协作。开始工作前先看用户最新要求、git status、git diff 和 README.md，保留已有未提交改动。文档列的是目标和验收依据，实际完成情况以源码和测试为准。
 
-## 2.0.2 统一存储（待 Claude 独立复测）
+## 2.0.2 统一存储（Claude 已独立复测，等待用户同意发布）
+
+版本号已改为 2.0.2，安装包由 tools/build-installer.ps1 生成。README 的下载链接已指向 v2.0.2，必须与 Release 同时上线，不要提前合并到 main。发布后从真实的 Release 验证 2.0.1 的更新按钮。
 
 Codex 在 f79c220 后的修复
 

@@ -4575,7 +4575,7 @@ dependencies = [
 
 [[package]]
 name = "yujie-reader"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "cpui",
  "getrandom 0.4.4",
@@ -4590,7 +4590,7 @@ dependencies = [
 
 [[package]]
 name = "yujie-setup"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "cpui",
  "miniz_oxide",
