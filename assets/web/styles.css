@@ -354,6 +354,16 @@ input[type="range"] { width: 100%; height: 20px; margin: 0; accent-color: var(--
 }
 .editor-dialog::backdrop { background: #00000059; }
 .editor-dialog p { margin-top: 6px; color: var(--muted); }
+.storage-dialog[open] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px 10px;
+  overflow-y: auto;
+}
+.storage-dialog p { flex: 0 0 100%; min-width: 0; margin: 0 0 6px; overflow-wrap: anywhere; }
+.storage-dialog textarea { width: 100%; min-height: 96px; margin-bottom: 6px; background: var(--control); color: var(--text); }
+.storage-dialog .button { max-width: 100%; height: auto; min-height: var(--control-height); padding-block: 8px; white-space: normal; }
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .export-menu { inset: 8px 12px auto auto; margin: 0; width: min(250px, calc(100vw - 24px)); padding: 6px; }

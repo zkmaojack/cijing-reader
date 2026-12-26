@@ -36,3 +36,22 @@ assert.ok(JSON.parse(mixed.items[H]).some(e=>e.draft.article==="A � and a 🐦
 assert.equal(JSON.parse(normalize(D,JSON.stringify({article:"\ud83d 🐦"}))).article,"� 🐦");
 assert.equal(JSON.parse(encode({draft:{article:"a\udc00b"}})).draft.article,"a�b");
 console.log("PASS quarantine, mixed valid and invalid data, draft and recovery Unicode");
+
+await import("../assets/web/history.js");
+const huge = "Ferns catch the early light. ".repeat(95000);
+const now = Date.now();
+const large = { ...record(huge), reason:"自动版本", since:now, timestamp:now };
+const imported = merge([[8765, { [H]:JSON.stringify([large,first]) }]]);
+let saved = imported.items[H];
+globalThis.readerStore = {
+  getItem: key => key === H ? saved : null,
+  setItem(key,value) { assert.equal(key,H); saved=value; },
+};
+const capture = window.YujieHistory.capture;
+capture("自动版本",{...large.draft,article:huge+"A new leaf.",updatedAt:now+100});
+capture("自动版本",{doc:"new",article:"The heron landed on a rock."});
+const kept=JSON.parse(saved);
+assert.ok(huge.length>2500000);
+assert.deepEqual(kept.filter(e=>e.migrated).map(e=>e.draft.article),[huge,first.draft.article]);
+assert.equal(kept[0].draft.doc,"new");
+console.log("PASS imported versions survive automatic edits and the character limit");

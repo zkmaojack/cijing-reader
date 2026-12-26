@@ -64,6 +64,7 @@
         let id = String(entry.id || prefix + entries.length);
         while (ids.has(id)) id = prefix + id;
         entry.id = id;
+        entry.migrated = true;
         ids.add(id);
         entries.push(entry);
       }

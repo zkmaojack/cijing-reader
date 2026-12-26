@@ -193,6 +193,29 @@ impl Store {
         )?)
     }
 
+    // Never descend into user archives or remove the live recovery file.
+    fn clean_recovery_copies(&self, all: bool, time: i64) -> Result<()> {
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(suffix) = name
+                .to_str()
+                .and_then(|s| s.strip_prefix("recovery-damaged-"))
+                .and_then(|s| s.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            let expired = suffix
+                .split_once('-')
+                .and_then(|(timestamp, _)| timestamp.parse::<i64>().ok())
+                .is_some_and(|stamp| stamp <= time - RETENTION);
+            if (all || expired) && entry.file_type()?.is_file() {
+                remove(&entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
     // WebView2 has not opened its LevelDB files yet. Only remove the private
     // profile stores after a committed migration and a completed logical purge.
     pub fn sweep_profile(&self, profile: &Path) -> Result<()> {
@@ -339,13 +362,24 @@ impl Store {
                 if !marker.try_exists()? {
                     atomic_file(&marker, b"1")?;
                 }
-                Ok(json!({"items":items,"cleanup":Self::cleanup_due(db,now())?,
-                    "rejected":!migrated && input["rejected"].as_array().is_some_and(|a|!a.is_empty())}))
+                let cleanup = Self::cleanup_due(db, now())?;
+                let copy_warning = !cleanup && self.clean_recovery_copies(false, now()).is_err();
+                Ok(
+                    json!({"items":items,"cleanup":cleanup,"copyWarning":copy_warning,
+                    "rejected":!migrated && input["rejected"].as_array().is_some_and(|a|!a.is_empty())}),
+                )
             }
-            "due" => Ok(json!(Self::cleanup_due(db, now())?)),
+            "due" => {
+                let due = Self::cleanup_due(db, now())?;
+                if !due {
+                    self.clean_recovery_copies(false, now())?;
+                }
+                Ok(json!(due))
+            }
             "cleaned" => {
                 let tx = db.transaction()?;
                 if Self::cleanup_due(&tx, now())? {
+                    self.clean_recovery_copies(true, now())?;
                     tx.execute_batch("DROP TABLE IF EXISTS legacy_rejected")?;
                     tx.execute(
                         "DELETE FROM kv WHERE key LIKE '%-before-annotation-removal'",
@@ -372,7 +406,7 @@ impl Store {
                     }
                 }
                 if input["clear"] == true {
-                    tx.execute("UPDATE migration SET purge=1 WHERE id=1", [])?;
+                    tx.execute("UPDATE migration SET purge=1, cleaned=0 WHERE id=1", [])?;
                 }
                 tx.commit()?;
                 Ok(Value::Null)
@@ -484,6 +518,43 @@ mod tests {
         store.request(r#"{"op":"cleaned"}"#).unwrap();
         assert_eq!(store.request(r#"{"op":"due"}"#).unwrap(), false);
     }
+    #[test]
+    fn recovery_cleanup_respects_archives_expiry_and_repeated_clear() {
+        let temp = Temp::new();
+        let root = temp.0.join("storage");
+        let store = Store::new(root.clone());
+        store.request(&import().to_string()).unwrap();
+        let archive = temp.0.join("storage.damaged-test");
+        fs::create_dir(&archive).unwrap();
+        let filename = format!("recovery-damaged-{}-test.json", now());
+        let quarantined = root.join(&filename);
+        let preserved = archive.join(&filename);
+        let active = root.join("recovery.json");
+        for path in [&quarantined, &preserved, &active] {
+            fs::write(path, b"test").unwrap();
+        }
+        assert_eq!(store.request(r#"{"op":"due"}"#).unwrap(), false);
+        assert!(quarantined.exists());
+        store
+            .open()
+            .unwrap()
+            .execute("UPDATE migration SET completed=?1", [now() - RETENTION])
+            .unwrap();
+        store.request(r#"{"op":"cleaned"}"#).unwrap();
+        assert!(!quarantined.exists());
+        fs::write(&quarantined, b"new damaged copy").unwrap();
+        store
+            .request(&json!({"op":"write","changes":{HISTORY:"[]"},"clear":true}).to_string())
+            .unwrap();
+        store.request(r#"{"op":"cleaned"}"#).unwrap();
+        assert!(!quarantined.exists());
+        let expired = root.join("recovery-damaged-100-test.json");
+        fs::write(&expired, b"expired").unwrap();
+        store.request(r#"{"op":"due"}"#).unwrap();
+        assert!(!expired.exists());
+        assert!(active.exists() && preserved.exists());
+    }
+
     #[test]
     fn healthy_or_busy_database_cannot_be_restarted() {
         let temp = Temp::new();

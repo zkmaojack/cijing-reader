@@ -4,6 +4,12 @@
 
 ## 2.0.2 统一存储（待 Claude 独立复测）
 
+Codex 在 f79c220 后的修复
+
+- migration.js 给迁入的每条历史和草稿版本设置 migrated。history.js 只对新建的版本应用 30 篇、每篇 5 版和 250 万字符的上限，自动保存不能替换迁移版本。删除和清空仍生效。旧测试构建已完成迁移的库没有此标记，复测请从隔离的 2.0.1 副本开始。
+- 清空历史或旧副本到期时，清理当前库目录中的 recovery-damaged-*.json。之后新产生的损坏副本按文件名中的隔离时间保留 30 天。保留活动 recovery.json 和独立的 storage.damaged-* 封存目录。
+- 存储弹窗增加间距和窄屏换行，无法读取主题时跟随系统深浅色。tests/storage.mjs 增加英文深色界面间距与溢出检查。node tests/storage-risk.mjs 11/11，node tests/migration.mjs 3/3，node tests/storage.mjs --expire 8/8，cargo test --locked --offline 57/57。未改 Claude 的 storage-risk.mjs。
+
 用户于 2026-12-25 确认以下两项要求。
 
 1. 文章、历史版本、标题和设置保存在固定的 SQLite 数据库，端口变化不影响读取。

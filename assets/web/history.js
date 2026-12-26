@@ -50,6 +50,12 @@
   }
 
   function trim(list) {
+    // Only new versions use the rolling budget. Keep migrated versions in place.
+    const recent = new Set(trimRecent(list.filter(entry => !entry.migrated)));
+    return list.filter(entry => entry.migrated || recent.has(entry));
+  }
+
+  function trimRecent(list) {
     const kept = [], groups = new Map();
     for (const entry of list) {
       const doc = docOf(entry);
@@ -135,7 +141,7 @@
         const last = list[newest], written = list.find(item => docOf(item) === doc && bodyOf(item).trim());
         if (written && unrelated(bodyOf(written), draft.article || "")) doc = newId();
         // Automatic versions within the same few minutes replace each other while nothing is lost.
-        else if (reason === AUTOMATIC && last.reason === AUTOMATIC && now - last.since < 5 * 60_000 && contains(draft, last.draft)) [{ since }] = list.splice(newest, 1);
+        else if (!last.migrated && reason === AUTOMATIC && last.reason === AUTOMATIC && now - last.since < 5 * 60_000 && contains(draft, last.draft)) [{ since }] = list.splice(newest, 1);
       }
       entry = { id: newId(), timestamp: now, since, reason, doc, draft };
     }

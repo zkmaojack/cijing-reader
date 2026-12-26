@@ -105,8 +105,30 @@ try {
   assert.equal(fs.readFileSync(path.join(storage,"recovery.json"),"utf8"),backup);
   assert.equal(fs.readFileSync(path.join(storage,"reader.db"),"utf8"),"damaged fixture");
   console.log("PASS damaged database blocks blank editor and exposes copy without overwriting files");
+  await a.cdp("Page.enable");
+  await a.cdp("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:"dark"}]});
+  await a.cdp("Page.addScriptToEvaluateOnNewDocument",{
+    source:'Object.defineProperty(navigator,"language",{value:"en-US"})',
+  });
+  await a.cdp("Page.reload");
+  await a.until('document.documentElement.dataset.theme==="dark" && document.querySelector("#archiveAndRestart")?.textContent.includes("Keep damaged")');
+  const checkDialog = async id => {
+    const layout = await a.js(`(()=>{
+      const d=document.getElementById("${id}").closest("dialog");
+      const [b,c]=[...d.querySelectorAll("button")].map(n=>n.getBoundingClientRect());
+      return {gap:Math.max(c.left-b.right,c.top-b.bottom), top:b.top-bElement().bottom,
+        fits:d.scrollWidth<=d.clientWidth, dark:getComputedStyle(d).colorScheme==="dark",
+        english:!/[一-龥]/.test(d.textContent)};
+      function bElement(){return d.querySelector("button").previousElementSibling.getBoundingClientRect()}
+    })()`);
+    assert.ok(layout.gap>=8 && layout.top>=12 && layout.fits && layout.dark && layout.english, JSON.stringify(layout));
+  };
+  await checkDialog("archiveAndRestart");
+  await a.js('document.querySelector("#archiveAndRestart").click();true');
+  await checkDialog("confirmArchive");
+  console.log("PASS English dark storage dialogs have spaced controls and no horizontal overflow");
   await a.until('!!document.querySelector("#archiveAndRestart")');
-  await a.js('document.querySelector("#archiveAndRestart").click();document.querySelector("#confirmArchive").previousElementSibling.click();true');
+  await a.js('document.querySelector("#confirmArchive").previousElementSibling.click();true');
   await a.until('!document.querySelector("#confirmArchive")');
   assert.equal(fs.readFileSync(path.join(storage,"reader.db"),"utf8"),"damaged fixture");
   await a.js('document.querySelector("#archiveAndRestart").click();document.querySelector("#confirmArchive").click();true');

@@ -86,6 +86,8 @@
     notice.textContent = message;
     const dialog = document.createElement("dialog");
     const close = document.createElement("button");
+    dialog.className = "editor-dialog storage-dialog";
+    close.className = "button primary";
     close.textContent = tr("知道了","OK");
     close.onclick = () => dialog.close();
     dialog.append(notice,close);
@@ -130,6 +132,7 @@
     }
     Object.assign(items, snapshot.items);
     if (snapshot.rejected) notify(tr("旧数据中有无法直接导入的内容，原始记录已单独保留。","Some old data needed repair. The original records have been preserved separately."));
+    if (snapshot.copyWarning) warn();
     if (snapshot.cleanup) await purge().catch(warn);
     setInterval(async () => {
       try { if (await request("due")) await purge(); } catch { warn(); }
@@ -146,8 +149,10 @@
 
   window.storageUnavailable = async error => {
     console.warn("Could not open article storage", error);
+    document.documentElement.dataset.theme ||= items["cijing-theme"] ||
+      (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     const dialog = document.createElement("dialog");
-    dialog.className = "editor-dialog";
+    dialog.className = "editor-dialog storage-dialog";
     dialog.addEventListener("cancel", event => event.preventDefault());
     const text = document.createElement("p");
     text.textContent = tr("文章库无法读取或迁移未完成。已暂停编辑，原数据不会被空白内容覆盖。请检查存储空间后重试。","Could not open or migrate your article library. Editing is paused to protect your data. Check available storage and retry.");
@@ -166,7 +171,7 @@
         const copy = document.createElement("textarea");
         copy.readOnly = true;
         copy.value = [draft.fields?.title, draft.article].join("\n");
-        dialog.append(copy);
+        dialog.insertBefore(copy, retry);
       }
     } catch { /* Never replace an unreadable recovery file. */ }
     if (!await request("canRestart").catch(() => false)) return;
@@ -177,7 +182,7 @@
     dialog.append(restart);
     restart.onclick = () => {
       const confirm = document.createElement("dialog");
-      confirm.className = "editor-dialog";
+      confirm.className = "editor-dialog storage-dialog";
       const warning = document.createElement("p");
       warning.textContent = tr(
         "确定重新开始？原文章库和应急副本将封存到单独的文件夹。新库为空，原文章、历史和设置需要另行恢复。",
