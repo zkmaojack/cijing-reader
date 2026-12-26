@@ -76,6 +76,9 @@ struct Page {
     context_note: String,
     /// Label of the download button, or empty when there is nothing to download.
     context_action: String,
+    speech_note: String,
+    /// Like `context_action`, for the voice.
+    speech_action: String,
     layout: Layout,
 }
 
@@ -121,6 +124,8 @@ impl Page {
             grade_note: text("gradeNote")?,
             context_note: text("contextNote")?,
             context_action: text("contextAction")?,
+            speech_note: text("speechNote")?,
+            speech_action: text("speechAction")?,
             layout: Layout {
                 grade: text("grade")?,
                 preset: text("layoutPreset")?,
@@ -293,8 +298,8 @@ impl Desktop {
             let shared = self.shared.clone();
             self.view = Some(
                 WebViewBuilder::new_with_web_context(&mut self.web)
-                    .with_url(&self.url)
                     .with_bounds(bounds)
+                    .with_initialization_script(super::auth_script(&self.url))
                     .with_initialization_script("window.__CPUI_HOST__ = true;")
                     .with_clipboard(true)
                     .with_navigation_handler(move |url| {
@@ -306,6 +311,10 @@ impl Desktop {
                     })
                     .build_as_child(ui)?,
             );
+            let view = self.view.as_ref().unwrap();
+            super::storage_host::prepare(view, &self.url)
+                .map_err(|e| wry::Error::Io(std::io::Error::other(e.to_string())))?;
+            view.load_url(&self.url)?;
         }
         self.bounds = Some(size);
         Ok(())
@@ -509,6 +518,7 @@ impl Desktop {
         let l = &mut self.layout;
         let fonts_open = &mut self.fonts_open;
         let mut download = false;
+        let mut download_speech = false;
 
         section(ui, tr("阅读", "Reading"), page.tour == "reading");
         choice(
@@ -534,6 +544,12 @@ impl Desktop {
         }
         if !page.context_action.is_empty() && ui.button(&page.context_action).outline().clicked() {
             download = true;
+        }
+        if !page.speech_note.is_empty() {
+            ui.text(&page.speech_note).text_sm().muted().w_fill();
+        }
+        if !page.speech_action.is_empty() && ui.button(&page.speech_action).outline().clicked() {
+            download_speech = true;
         }
         ui.separator();
 
@@ -738,6 +754,9 @@ impl Desktop {
 
         if download {
             self.run_script("document.getElementById('contextDownload').click()");
+        }
+        if download_speech {
+            self.run_script("document.getElementById('speechDownload').click()");
         }
         for (id, value) in &edits {
             self.run_script(&format!(

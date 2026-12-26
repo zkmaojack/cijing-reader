@@ -18,18 +18,20 @@ if (ai && fs.existsSync(cache)) fs.renameSync(cache, path.join(data, `old-glosse
 
 const app = spawn(exe, ["--no-open"], { cwd: path.join(root, "target"), windowsHide: true, env: { ...process.env, YUJIE_DATA_DIR: ai ? data : path.join(root, "target/no-data") } });
 try {
-  const url = await new Promise((resolve, reject) => {
+  const link = await new Promise((resolve, reject) => {
     let out = "";
-    const read = chunk => { out += chunk; const m = out.match(/http:\/\/127\.0\.0\.1:\d+/); if (m) resolve(m[0]); };
+    const read = chunk => { out += chunk; const m = out.match(/http:\/\/127\.0\.0\.1:\d+\/#\w+/); if (m) resolve(m[0]); };
     app.stdout.on("data", read); app.stderr.on("data", read);
     setTimeout(() => reject(new Error("程序没有输出地址：" + out)), 15000).unref();
   });
-  const preview = async () => (await fetch(url + "/api/preview", { method: "POST", headers: { "Content-Type": "application/json" },
+  const url = new URL(link).origin;
+  const headers = { Origin: url, "X-Yujie-Token": new URL(link).hash.slice(1) };
+  const preview = async () => (await fetch(url + "/api/preview", { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify({ article: cases.map(c => c[3]).join("\n"), title: "", grade: "P1", targetLanguage: "zh-Hans", annotateUnknown: true, contextGloss: ai }) })).json();
   let result = await preview();
   if (ai) {
     const started = performance.now(), pending = result.contextPending;
-    for (;;) { await sleep(500); const s = await (await fetch(url + "/api/context")).json(); if (!["starting", "working"].includes(s.state)) { console.log("模型状态", s.state, s.error); break; } }
+    for (;;) { await sleep(500); const s = await (await fetch(url + "/api/context", {headers})).json(); if (!["starting", "working"].includes(s.state)) { console.log("模型状态", s.state, s.error); break; } }
     result = await preview();
     console.log(`模型处理 ${pending} 个词，用时 ${((performance.now() - started) / 1000).toFixed(1)} s，剩余 ${result.contextPending}`);
   }

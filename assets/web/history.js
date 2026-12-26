@@ -31,7 +31,7 @@
 
   function readList(key, fallback) {
     try {
-      const value = JSON.parse(localStorage.getItem(key) || "null");
+      const value = JSON.parse(readerStore.getItem(key) || "null");
       return Array.isArray(value) === Array.isArray(fallback) && value ? value : fallback;
     } catch {
       return fallback;
@@ -43,13 +43,19 @@
   function writeNotes(notes) {
     const docs = new Set(read().map(docOf));
     try {
-      localStorage.setItem(NOTES_KEY, JSON.stringify(Object.fromEntries(Object.entries(notes).filter(([doc]) => docs.has(doc)))));
+      readerStore.setItem(NOTES_KEY, JSON.stringify(Object.fromEntries(Object.entries(notes).filter(([doc]) => docs.has(doc)))));
     } catch (error) {
       console.warn("Could not save history titles", error.name);
     }
   }
 
   function trim(list) {
+    // Only new versions use the rolling budget. Keep migrated versions in place.
+    const recent = new Set(trimRecent(list.filter(entry => !entry.migrated)));
+    return list.filter(entry => entry.migrated || recent.has(entry));
+  }
+
+  function trimRecent(list) {
     const kept = [], groups = new Map();
     for (const entry of list) {
       const doc = docOf(entry);
@@ -135,11 +141,11 @@
         const last = list[newest], written = list.find(item => docOf(item) === doc && bodyOf(item).trim());
         if (written && unrelated(bodyOf(written), draft.article || "")) doc = newId();
         // Automatic versions within the same few minutes replace each other while nothing is lost.
-        else if (reason === AUTOMATIC && last.reason === AUTOMATIC && now - last.since < 5 * 60_000 && contains(draft, last.draft)) [{ since }] = list.splice(newest, 1);
+        else if (!last.migrated && reason === AUTOMATIC && last.reason === AUTOMATIC && now - last.since < 5 * 60_000 && contains(draft, last.draft)) [{ since }] = list.splice(newest, 1);
       }
       entry = { id: newId(), timestamp: now, since, reason, doc, draft };
     }
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(trim([entry, ...list])));
+    readerStore.setItem(HISTORY_KEY, JSON.stringify(trim([entry, ...list])));
     return docOf(entry);
   }
 
@@ -397,23 +403,37 @@
     bar.hidden = false;
   }
 
+  // Saved definitions contain sentences. Only those of the articles that are left may stay, so
+  // sentences that were rewritten before a version was saved go as well.
+  function forgetSentences() {
+    const whole = draft => plain(draft.fields?.title) + "\n" + plain(draft.article);
+    const keep = whole(hooks.current());
+    fetch("/api/article-info/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keep }) })
+      .then(response => { if (!response.ok) throw new Error(response.status); })
+      .catch(error => console.warn("Could not clear saved definitions", error));
+  }
+
   function remove(gone, all = false) {
     const docs = new Set(gone.map(article => article.doc));
     const notes = readNotes();
     removed = {
       entries: gone.flatMap(article => article.versions),
       notes: Object.fromEntries(Object.entries(notes).filter(([doc]) => docs.has(doc))),
-      backups: all ? BACKUP_KEYS.map(key => [key, localStorage.getItem(key)]).filter(([, value]) => value !== null) : [],
+      backups: all ? BACKUP_KEYS.map(key => [key, readerStore.getItem(key)]).filter(([, value]) => value !== null) : [],
     };
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(read().filter(entry => !docs.has(docOf(entry)))));
-    removed.backups.forEach(([key]) => localStorage.removeItem(key));
-    writeNotes(notes);
-    // The definitions saved for these articles contain their sentences. Those that the open
-    // article shares are still needed.
-    const whole = draft => plain(draft.fields?.title) + "\n" + plain(draft.article), keep = whole(hooks.current());
-    const texts = all ? [{ all: true, keep }] : removed.entries.map(entry => ({ text: whole(entry.draft), keep }));
-    texts.forEach(body => fetch("/api/article-info/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-      .catch(error => console.warn("Could not clear saved definitions", error)));
+    const changes = {
+      [HISTORY_KEY]: JSON.stringify(read().filter(entry => !docs.has(docOf(entry)))),
+      [NOTES_KEY]: JSON.stringify(Object.fromEntries(Object.entries(notes).filter(([doc]) => !docs.has(doc)))),
+    };
+    removed.backups.forEach(([key]) => { changes[key] = null; });
+    try {
+      readerStore.change(changes, all);
+    } catch {
+      removed = null;
+      say(tr("删除失败，请检查存储空间后重试。", "Could not delete. Check storage and retry."));
+      return;
+    }
+    forgetSentences();
     say(all ? tr(`已删除 ${gone.length} 篇文章。关闭历史后无法撤销。`, `${gone.length} articles deleted. You can undo until you close History.`)
       : tr("已删除。关闭历史后无法撤销。", "Deleted. You can undo until you close History."), tr("撤销", "Undo"), restore);
     refresh();
@@ -422,8 +442,8 @@
   function restore() {
     const { entries, notes, backups } = removed;
     try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify([...read(), ...entries].sort((a, b) => b.timestamp - a.timestamp)));
-      backups.forEach(([key, value]) => localStorage.setItem(key, value));
+      readerStore.setItem(HISTORY_KEY, JSON.stringify([...read(), ...entries].sort((a, b) => b.timestamp - a.timestamp)));
+      backups.forEach(([key, value]) => readerStore.setItem(key, value));
     } catch (error) {
       console.warn("Undo failed", error.name);
       return say(tr("存储空间不足，暂时无法撤销。", "Not enough storage to undo."), tr("重试", "Retry"), restore);

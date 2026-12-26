@@ -8,7 +8,7 @@
 use super::models::{self, data_dir};
 use super::{background_command, json_escape, json_string};
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -180,6 +180,16 @@ struct Inner {
     changed: Condvar,
 }
 
+/// Where models may be, in the order of preference.
+pub fn model_folders() -> Vec<PathBuf> {
+    // Beside the program first, so copying the folder to another computer brings it along.
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("ai")));
+    let data = data_dir().map(|dir| dir.join("ai"));
+    beside.into_iter().chain(data).collect()
+}
+
 #[derive(Clone)]
 pub struct LocalAi(Arc<Inner>);
 
@@ -191,15 +201,7 @@ thread_local! {
 
 impl LocalAi {
     pub fn load() -> Self {
-        let mut folders = Vec::new();
-        // Beside the program first, so copying the folder to another computer brings it along.
-        if let Some(dir) = std::env::current_exe()
-            .ok()
-            .and_then(|exe| Some(exe.parent()?.join("ai")))
-        {
-            folders.push(dir);
-        }
-        folders.extend(data_dir().map(|dir| dir.join("ai")));
+        let folders = model_folders();
         let cache_file = data_dir().map(|dir| dir.join(CACHE_FILE));
         trim_cache(cache_file.as_deref());
         let glosses = cache_file
@@ -290,20 +292,40 @@ impl LocalAi {
         }
     }
 
-    /// Forgets a deleted article, or all of them: its saved definitions, which hold its
-    /// sentences, its waiting jobs, and the answer the model is working on. Sentences that also
-    /// stand in `keep`, the open article, stay. The lock is held until the file is written, so
-    /// that no answer can slip in between.
-    pub fn forget(&self, article: Option<&str>, keep: &str) {
+    /// Forgets everything that does not stand in `keep`, the text of every article that is
+    /// left: saved definitions, which hold sentences, waiting jobs, and the answer the model is
+    /// working on. Comparing with what is left also finds sentences that were rewritten before
+    /// any version of them was saved. The slow comparison runs before the lock is taken. The
+    /// lock is then held until the file is written, so that no answer can slip in between.
+    pub fn forget_except(&self, keep: &str) {
         let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let (article, keep) = (article.map(plain), plain(keep));
+        let keep = plain(keep);
+        // Every word of a sentence is saved with the whole sentence, so remember each result.
+        let known = RefCell::new(HashMap::new());
         let gone = |text: &str| {
             let text = plain(text);
-            article
-                .as_ref()
-                .is_none_or(|article| article.contains(&text))
-                && !keep.contains(&text)
+            if let Some(gone) = known.borrow().get(&text) {
+                return *gone;
+            }
+            let gone = !keep.contains(&text);
+            known.borrow_mut().insert(text, gone);
+            gone
         };
+        // What arrives after this copy is compared under the lock. That is a few sentences.
+        let saved: HashSet<String> = {
+            let work = self.0.lock();
+            let sentences = work.glosses.keys().chain(&work.queue);
+            sentences.map(|(sentence, _)| sentence.clone()).collect()
+        };
+        let on_disk = self.0.cache_file.as_deref().map(fs::read_to_string);
+        for line in on_disk.iter().flatten().flat_map(|text| text.lines()) {
+            gone(line.splitn(3, '\t').nth(2).unwrap_or(""));
+        }
+        for sentence in &saved {
+            gone(sentence);
+        }
+        #[cfg(test)]
+        let locked = Instant::now();
         let mut work = self.0.lock();
         work.glosses.retain(|(sentence, _), _| !gone(sentence));
         work.queue.retain(|(sentence, _)| !gone(sentence));
@@ -331,6 +353,8 @@ impl LocalAi {
         if let Err(error) = fs::write(path, kept) {
             eprintln!("Could not clear saved definitions: {error}");
         }
+        #[cfg(test)]
+        LOCKED_FOR.set(locked.elapsed());
     }
 
     pub fn download(&self) {
@@ -774,8 +798,47 @@ impl Server {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// How long the last [`LocalAi::forget_except`] kept others waiting.
+    static LOCKED_FOR: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forgetting_beside_a_full_history_hardly_blocks_the_model() {
+        let (ai, path) = with_cache("large");
+        // The fullest cache and history that the app allows, with four words per sentence.
+        let sentence = |n: usize| format!("Sentence {n} is about the long walk home from school.");
+        let mut file = String::new();
+        for n in 0..CACHE_LIMIT / 4 {
+            for word in ["sentence", "long", "walk", "school"] {
+                file += &format!("{word}\t词\t{}\n", sentence(n));
+            }
+        }
+        fs::write(&path, &file).unwrap();
+        ai.0.lock().glosses = parse_cache(&file);
+        // Every second sentence is still in an article, at the far end of the history.
+        let mut keep = "Other words fill the history of this reader. ".repeat(55_000);
+        for n in (0..CACHE_LIMIT / 4).step_by(2) {
+            keep += &sentence(n);
+            keep.push(' ');
+        }
+        let started = Instant::now();
+        ai.forget_except(&keep);
+        let (all, locked) = (started.elapsed(), LOCKED_FOR.get());
+        println!("{} characters: {all:?}, locked for {locked:?}", keep.len());
+        assert_eq!(ai.0.lock().glosses.len(), CACHE_LIMIT / 2);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap().lines().count(),
+            CACHE_LIMIT / 2
+        );
+        // Comparing takes far longer than deleting. A share is steadier than a time limit.
+        assert!(locked < all / 2, "locked for {locked:?} of {all:?}");
+        let _ = fs::remove_file(path);
+    }
 
     #[test]
     fn answers_become_short_glosses() {
@@ -867,12 +930,10 @@ mod tests {
             }),
             changed: Condvar::new(),
         }));
-        ai.forget(Some("Title\nA bank here. More."), "");
+        ai.forget_except("Title\nThe  sea. More.");
         assert_eq!(fs::read_to_string(&path).unwrap(), "sea\t海\tThe sea.\n");
         assert_eq!(ai.0.lock().glosses.len(), 1);
-        ai.forget(None, "The open article. The sea.");
-        assert_eq!(ai.0.lock().glosses.len(), 1);
-        ai.forget(None, "");
+        ai.forget_except("");
         assert_eq!(fs::read_to_string(&path).unwrap(), "");
         assert!(ai.0.lock().glosses.is_empty());
         let _ = fs::remove_file(path);
@@ -921,7 +982,7 @@ mod tests {
             work.end();
             assert!(matches!(work.begin(), Some(Job::Define(found)) if found == target(gone)));
         }
-        ai.forget(Some(gone), stays);
+        ai.forget_except(stays);
         assert_eq!(answers[0].try_recv(), Ok(Err("forgotten")));
         assert!(!ai.0.store(target(gone), "岸".into()));
         assert!(ai.0.lock().glosses.is_empty() && !path.exists());
@@ -932,7 +993,7 @@ mod tests {
         let Some(Job::Answer(title)) = ai.0.lock().begin() else {
             panic!("the title of the other article is still wanted");
         };
-        ai.forget(Some(stays), "");
+        ai.forget_except("");
         ai.0.deliver(&title, Ok("大海".into()));
         assert_eq!(answers[1].try_recv(), Ok(Err("forgotten")));
         assert!(ai.0.lock().begin().is_none());
@@ -969,7 +1030,7 @@ mod tests {
             }
         });
         wait.recv().unwrap();
-        ai.forget(Some(&gone.join(" ")), "");
+        ai.forget_except(&stays.join(" "));
         writer.join().unwrap();
         let saved = parse_cache(&fs::read_to_string(&path).unwrap());
         let work = ai.0.lock();

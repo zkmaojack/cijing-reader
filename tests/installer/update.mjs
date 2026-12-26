@@ -39,10 +39,10 @@ try {
   offered = "1.9.9"; await a.ui("invoke", { Name: "检查更新" }); await see(a, /已是最新版本/); check("不会降级到旧版本", true);
   offered = NEW; broken = true; await a.ui("invoke", { Name: "检查更新" }); seen = await see(a, /^立即更新$/); check("显示新版本号和更新内容", seen.some(n => n.includes("有新版本 " + NEW)) && seen.some(n => n.includes("历史页面改进")), seen); await sleep(500); const all = await a.ui(), box = all.items.find(i => i.name === "立即更新"); check("“立即更新”按钮自动滚动到可见位置", box.y >= all.web[1] && box.y + box.h <= all.web[3], { box, web: all.web }); await a.ui("shot", { Path: path.join(work, "available.png") });
   await a.ui("invoke", { Name: "立即更新" }); await see(a, /下载没有完成/); check("文件损坏时不安装，旧版继续可用", a.child.exitCode === null && fs.readFileSync(path.join(app, "THIRD_PARTY_NOTICES.md"), "utf8") === "OLD" && !fs.readdirSync(path.join(data, "update")).some(f => f.includes(NEW)), fs.readdirSync(path.join(data, "update"))); broken = false;
-  await a.js(type("UNSAVED article")); await a.js('window.__set=Storage.prototype.setItem;Storage.prototype.setItem=function(){throw new DOMException("full","QuotaExceededError")};true');
+  await a.js(type("UNSAVED article")); await a.js('window.__set=readerStore.setItem;readerStore.setItem=function(){throw new DOMException("full","QuotaExceededError")};true');
   await a.ui("invoke", { Name: "检查更新" }); await see(a, /^立即更新$/); await a.ui("invoke", { Name: "立即更新" }); await see(a, /已取消更新/); await sleep(2500);
   check("文章保存失败时不更新，软件和文章都还在", a.child.exitCode === null && (await a.js('$("#article").value')) === "UNSAVED article" && fs.readFileSync(path.join(app, "THIRD_PARTY_NOTICES.md"), "utf8") === "OLD");
-  await a.js('Storage.prototype.setItem=window.__set;$("#saveFailureDialog").close();true'); await sleep(300);
+  await a.js('readerStore.setItem=window.__set;$("#saveFailureDialog").close();true'); await sleep(300);
   await a.js(type("KEPT article. MARK")); await a.js('$("#grade").value="P1";$("#grade").dispatchEvent(new Event("change",{bubbles:true}));true');
   // 更新正在等保存结果时，用户选择放弃修改并关闭：软件退出，但不能启动安装程序。
   const other = path.join(work, "discard"), otherApp = path.join(other, "app"); fs.mkdirSync(otherApp, { recursive: true }); fs.copyFileSync(path.join(built, "payload/yujie-reader.exe"), path.join(otherApp, "yujie-reader.exe"));
@@ -53,7 +53,7 @@ try {
     await Promise.race([b.exited, sleep(20000)]); const code = b.child.exitCode; await sleep(2500);
     check("等待保存时放弃修改，软件正常退出，不启动安装程序", code === 0 && !(await running()).some(p => p.path.includes("setup")), { code, running: await running() });
   };
-  slow = 120; await a.ui("invoke", { Name: "检查更新" }); await see(a, /^立即更新$/); await a.ui("invoke", { Name: "立即更新" }); await see(a, /正在下载/); await a.ui("shot", { Path: path.join(work, "download.png") });
+  slow = 400; await a.ui("invoke", { Name: "检查更新" }); await see(a, /^立即更新$/); await a.ui("invoke", { Name: "立即更新" }); await see(a, /正在下载/); await a.ui("shot", { Path: path.join(work, "download.png") });
   await a.js('$("#newArticleDialog").showModal();true'); await see(a, /正在保存并更新/); await sleep(1500); check("有对话框打开时先等待，不会突然退出", a.child.exitCode === null);
   await a.js(type("KEPT article. MARK typed while downloading")); const old = fs.statSync(reader).mtimeMs; await a.js('$("#newArticleDialog").close();true');
   await Promise.race([a.exited, sleep(8000)]); check("保存后旧版自动退出", a.child.exitCode === 0, a.child.exitCode);
@@ -61,7 +61,7 @@ try {
   check("更新后自动重新打开", again.length === 1, again); check("程序文件已替换", fs.statSync(reader).mtimeMs > old && fs.readFileSync(path.join(app, "THIRD_PARTY_NOTICES.md"), "utf8") === fs.readFileSync(path.join(built, "payload/THIRD_PARTY_NOTICES.md"), "utf8") && !fs.readdirSync(app).some(f => f.endsWith(".new")), fs.readdirSync(app));
   let tab; for (let n = 0; n < 80 && !tab; n++) { await sleep(200); tab = await fetch(`http://127.0.0.1:${a.port}/json`).then(r => r.json()).then(t => t.find(x => x.url.startsWith("http://127.0.0.1"))).catch(() => null); }
   const ws = new WebSocket(tab.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r); await sleep(1500);
-  const value = await new Promise(r => { ws.onmessage = e => r(JSON.parse(e.data).result.result.value); ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { returnByValue: true, expression: '({article:$("#article").value,history:JSON.parse(localStorage["cijing-editor-history-v2"]||"[]").map(h=>h.draft.article),grade:$("#grade").value,tour:$("#tour").open})' } })); }); ws.close();
+  const value = await new Promise(r => { ws.onmessage = e => r(JSON.parse(e.data).result.result.value); ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { returnByValue: true, expression: '({article:$("#article").value,history:JSON.parse(readerStore.getItem("cijing-editor-history-v2")||"[]").map(h=>h.draft.article),grade:$("#grade").value,tour:$("#tour").open})' } })); }); ws.close();
   check("更新后是空白页，最后输入的文章在历史中，年级保留，不再弹引导", value.article === "" && value.history[0] === "KEPT article. MARK typed while downloading" && value.grade === "P1" && !value.tour, value);
   check("模型文件夹没有改动", fs.readFileSync(path.join(app, "ai/keep.txt"), "utf8") === "model" && fs.readdirSync(path.join(app, "ai")).length === 1);
   check("不会补建已删除的桌面快捷方式", !fs.existsSync(path.join(work, "desktop/语界精读.lnk")) && fs.existsSync(path.join(work, "programs/语界精读.lnk")));

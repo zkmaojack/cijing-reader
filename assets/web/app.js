@@ -80,6 +80,8 @@ function syncDesktop() {
     contextGloss: $("#contextGloss").checked,
     contextNote: $("#contextNote").textContent,
     contextAction: $("#contextDownload").hidden ? "" : $("#contextDownload").textContent,
+    speechNote: $("#speechNote").textContent,
+    speechAction: $("#speechDownload").hidden ? "" : $("#speechDownload").textContent,
   };
   DESKTOP_FIELDS.forEach(id => { data[id] = $("#" + id).value; });
   const message = "state:" + JSON.stringify(data);
@@ -101,7 +103,9 @@ window.desktopSet = (id, value) => {
 function applyTheme(theme) {
   const normalized = theme === "dark" ? "dark" : "light";
   document.documentElement.dataset.theme = normalized;
-  localStorage.setItem("cijing-theme", normalized);
+  if ((readerStore.getItem("cijing-theme") || "light") !== normalized) {
+    readerStore.setItem("cijing-theme", normalized);
+  }
   syncDesktop();
   $("#themeLabel").textContent =
     normalized === "dark"
@@ -418,7 +422,7 @@ function clamp(value, min, max) {
 }
 
 function savePreviewZoom() {
-  localStorage.setItem(
+  readerStore.setItem(
     PREVIEW_ZOOM_KEY,
     JSON.stringify({
       mode: state.previewZoomMode,
@@ -429,13 +433,13 @@ function savePreviewZoom() {
 
 function restorePreviewZoom() {
   try {
-    const saved = JSON.parse(localStorage.getItem(PREVIEW_ZOOM_KEY) || "null");
+    const saved = JSON.parse(readerStore.getItem(PREVIEW_ZOOM_KEY) || "null");
     if (saved?.mode === "manual") {
       state.previewZoomMode = "manual";
       state.previewZoomPercent = clamp(Number(saved.percent) || 100, 25, 200);
     }
   } catch {
-    localStorage.removeItem(PREVIEW_ZOOM_KEY);
+    readerStore.removeItem(PREVIEW_ZOOM_KEY);
   }
 }
 
@@ -522,7 +526,7 @@ function setEditorShare(percent, persist = false) {
   $("#workspace").style.setProperty("--editor-share", state.editorShare + "fr");
   $("#workspace").style.setProperty("--preview-share", 100 - state.editorShare + "fr");
   $("#paneResizer").setAttribute("aria-valuenow", String(Math.round(state.editorShare)));
-  if (persist) localStorage.setItem(PANE_LAYOUT_KEY, String(state.editorShare));
+  if (persist) readerStore.setItem(PANE_LAYOUT_KEY, String(state.editorShare));
   requestAnimationFrame(updatePreviewScale);
 }
 
@@ -532,7 +536,7 @@ function wirePaneResizer() {
     const left = $(".editor").getBoundingClientRect().width;
     return 100 * left / (left + $(".preview-panel").getBoundingClientRect().width);
   };
-  const saved = Number.parseFloat(localStorage.getItem(PANE_LAYOUT_KEY));
+  const saved = Number.parseFloat(readerStore.getItem(PANE_LAYOUT_KEY));
   if (Number.isFinite(saved)) setEditorShare(saved);
   handle.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
@@ -558,7 +562,7 @@ function wirePaneResizer() {
     setEditorShare(current() + (event.key === "ArrowLeft" ? -2 : 2), true);
   });
   handle.addEventListener("dblclick", () => {
-    localStorage.removeItem(PANE_LAYOUT_KEY);
+    readerStore.removeItem(PANE_LAYOUT_KEY);
     state.editorShare = null;
     $("#workspace").style.removeProperty("--editor-share");
     $("#workspace").style.removeProperty("--preview-share");
@@ -794,9 +798,9 @@ async function watchContext() {
 
 function wireContext() {
   const toggle = $("#contextGloss");
-  toggle.checked = localStorage.getItem(CONTEXT_KEY) !== "off";
+  toggle.checked = readerStore.getItem(CONTEXT_KEY) !== "off";
   toggle.addEventListener("change", () => {
-    localStorage.setItem(CONTEXT_KEY, toggle.checked ? "on" : "off");
+    readerStore.setItem(CONTEXT_KEY, toggle.checked ? "on" : "off");
     showContextStatus();
     schedulePreview();
   });
@@ -807,6 +811,46 @@ function wireContext() {
     watchContext();
   };
   document.addEventListener("yujie:localechange", showContextStatus);
+}
+
+// The voice that speaks words without a recording.
+let speechTimer = 0;
+let speechStatus = null;
+
+function showSpeechStatus() {
+  const data = speechStatus;
+  if (!data) return;
+  const notes = {
+    missing: ui("很多单词没有真人录音。下载 AI 语音（约 122 MB，只需一次）后，可以在本机合成英式和美式发音。",
+      "Many words have no recording. Download the AI voice once (about 122 MB) to hear them in UK and US English."),
+    downloading: data.percent >= 100 ? ui("正在校验语音文件…", "Checking the voice files…")
+      : ui(`正在下载 AI 语音 ${data.percent}%，可以继续使用。`, `Downloading the AI voice: ${data.percent}%. You can keep working.`),
+    ready: ui("没有真人录音的单词由本机 AI 语音朗读。", "An AI voice on this computer speaks words without a recording."),
+    failed: ui("AI 语音下载失败。", "The AI voice was not downloaded. ") + (data.error || ""),
+  };
+  $("#speechNote").textContent = notes[data.state] || "";
+  const button = $("#speechDownload");
+  button.hidden = data.state !== "missing" && data.state !== "failed";
+  button.textContent = data.state === "failed" ? ui("重试下载", "Retry download") : ui("下载 AI 语音", "Download AI voice");
+  syncDesktop();
+}
+
+window.watchSpeech = async (action = "check") => {
+  clearTimeout(speechTimer);
+  try {
+    const response = await fetch("/api/speech/" + action, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    speechStatus = await response.json();
+  } catch { return; }
+  showSpeechStatus();
+  if (speechStatus.state === "downloading") speechTimer = setTimeout(window.watchSpeech, 800);
+};
+
+function wireSpeech() {
+  $("#speechDownload").onclick = () => window.watchSpeech("download");
+  document.addEventListener("yujie:localechange", showSpeechStatus);
+  window.watchSpeech();
 }
 
 function suggestedFilename(format) {
@@ -869,7 +913,10 @@ async function chooseDestination(format) {
   return {
     async save(data) {
       const link = document.createElement("a");
-      link.href = data.downloadUrl;
+      const response = await fetch(data.downloadUrl);
+      if (!response.ok) throw Error("Download failed");
+      link.href = URL.createObjectURL(await response.blob());
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
       link.download = name;
       document.body.append(link);
       link.click();
@@ -1228,10 +1275,11 @@ async function boot() {
     const observer = new MutationObserver(syncDesktop);
     document.querySelectorAll("dialog").forEach(dialog => observer.observe(dialog, {attributes:true, attributeFilter:["open"]}));
   }
-  applyTheme(localStorage.getItem("cijing-theme") || "light");
+  applyTheme(readerStore.getItem("cijing-theme") || "light");
   restorePreviewZoom();
   wireEvents();
   wireContext();
+  wireSpeech();
   if (!window.CijingEditorTools) {
     throw new Error("编辑工具加载失败");
   }
@@ -1253,6 +1301,7 @@ async function boot() {
   wireTour();
   const { restored, allowTour } = await state.editorTools.openBlank();
   state.draftReady = true;
+  document.querySelector("main").inert = false;
   updateArticleState();
   if (restored) {
     updateGrade();
@@ -1269,9 +1318,9 @@ async function boot() {
 window.flushDraftForClose = () => {
   if (!window.__CPUI_HOST__) return;
   if ($("#saveFailureDialog").inert) return;
-  const saved = !state.draftReady || state.editorTools.saveNow();
+  const saved = state.draftReady && state.editorTools.saveNow();
   window.ipc.postMessage(saved ? "close:saved" : "close:failed");
   if (!saved && !$("#saveFailureDialog").open) $("#saveFailureDialog").showModal();
 };
 
-boot().catch((error) => showToast(error.message || "页面初始化失败"));
+boot().catch(window.storageUnavailable);

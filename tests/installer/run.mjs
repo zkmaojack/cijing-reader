@@ -1,4 +1,4 @@
-// 安装程序测试：安装、停止和继续下载、带入旧草稿、单窗口、运行中更新、卸载。会短暂弹出窗口并真实下载模型（约 1.4 GB）。
+// 安装程序测试：安装、停止和继续下载、带入旧草稿、单窗口、运行中更新、卸载。会短暂弹出窗口并真实下载模型（约 1.5 GB）。
 // 用法：node tests/installer/run.mjs [--setup <安装包>] [--drafts <旧的 *.exe.WebView2 文件夹>] [--no-download]
 // 快捷方式写入测试文件夹，注册表项使用单独的名称，不影响已安装的软件。
 import fs from "node:fs";
@@ -43,10 +43,11 @@ try {
   await press(c.pid, "安装");
   if (download) {
     await waitFor(c.pid, /正在下载模型/); await sleep(9000); const seen = await names(c.pid); await ui(c.pid, "shot", { Path: path.join(work, "3-download.png") });
-    check("显示下载进度", seen.some(n => /GB \/ 1\.4 GB/.test(n)), seen);
+    check("显示下载进度", seen.some(n => /GB \/ 1\.5 GB/.test(n)), seen);
     await press(c.pid, "停止下载"); await waitFor(c.pid, /^重试$/); const part = path.join(app, "ai/Hy-MT3-1.8B-Q4_K_M.gguf.part"), had = fs.existsSync(part) ? fs.statSync(part).size : 0;
     check("可以停止下载", had > 0, had); await press(c.pid, "重试"); const t = Date.now(); await waitFor(c.pid, /^安装完成$/, 600); console.log("继续下载用时", Math.round((Date.now() - t) / 1000), "s，之前已有", Math.round(had / 1e6), "MB");
     check("模型和许可已就位", fs.statSync(path.join(app, "ai/Hy-MT3-1.8B-Q4_K_M.gguf")).size === 1348432160 && fs.existsSync(path.join(app, "ai/llama/llama-server.exe")) && fs.existsSync(path.join(app, "ai/HY-MT-LICENSE.txt")), fs.readdirSync(path.join(app, "ai")));
+    check("AI 语音和许可已就位", fs.statSync(path.join(app, "ai/kokoro-v1.0-int8.onnx")).size === 114202993 && ["onnxruntime.dll", "KOKORO-LICENSE.txt", "SPEECH-NOTICE.txt"].every(f => fs.existsSync(path.join(app, "ai", f))), fs.readdirSync(path.join(app, "ai")));
   } else await waitFor(c.pid, /^安装完成$/);
   await ui(c.pid, "shot", { Path: path.join(work, "4-done.png") }); await press(c.pid, "关闭"); check("安装程序正常退出", await ended(c) === 0);
   const hash = f => createHash("sha256").update(fs.readFileSync(f)).digest("hex"), reader = path.join(app, "yujie-reader.exe");
@@ -56,8 +57,8 @@ try {
   const reg = await registry(); check("出现在已安装的应用中", reg.split(/\s+/).includes(fs.readFileSync(path.join(root, "installer/Cargo.toml"), "utf8").match(/^version = "(.+)"/m)[1]) && /uninstall\.exe/.test(reg), reg);
 
   let a = await launch(reader, app, [], { YUJIE_DATA_DIR: data }); await sleep(800);
-  const history = 'JSON.parse(localStorage["cijing-editor-history-v2"]||"[]")[0]?.draft.article', length = await a.js(history + ".length||0"); check("打开时空白", (await a.js('$("#article").value')) === ""); if (arg("--drafts")) check("首次打开把旧草稿带入历史", length > 0, length); console.log("旧文章长度", length);
-  check("草稿存到固定位置，程序旁不新建文件夹", fs.existsSync(path.join(data, "WebView2/EBWebView/Default/Local Storage")) && !fs.existsSync(reader + ".WebView2"));
+  const history = 'JSON.parse(readerStore.getItem("cijing-editor-history-v2")||"[]")[0]?.draft.article', length = await a.js(history + ".length||0"); check("打开时空白", (await a.js('$("#article").value')) === ""); if (arg("--drafts")) check("首次打开把旧草稿带入历史", length > 0, length); console.log("旧文章长度", length);
+  check("草稿存到固定位置，程序旁不新建文件夹", fs.existsSync(path.join(data, "storage/reader.db")) && !fs.existsSync(reader + ".WebView2"));
   await a.js('(()=>{const e=$("#article");e.value="The bank of the river was covered in grass. MARK";e.dispatchEvent(new Event("input",{bubbles:true}));$("#grade").value="P1";$("#grade").dispatchEvent(new Event("change",{bubbles:true}));})()');
   if (download) { await a.until('contextStatus?.state==="ready"&&!contextShown', "模型处理", 300); for (let n = 0; n < 60 && !fs.existsSync(path.join(data, "glosses-hy-mt3.tsv")); n++) await sleep(500); await sleep(600); const g = await a.js('[...$$("#previewCanvas .preview-token")].find(t=>t.querySelector(".preview-base").textContent==="bank").querySelector(".preview-zh").textContent.trim()'); check("中文和空格路径下模型可用", /岸/.test(g) && fs.existsSync(path.join(data, "glosses-hy-mt3.tsv")), g); }
   const second = spawn(reader, [], { cwd: app, env, stdio: "ignore" }); started.push(second); check("再次打开时只保留一个窗口", await ended(second) === 0 && a.child.exitCode === null);

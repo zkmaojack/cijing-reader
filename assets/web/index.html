@@ -118,6 +118,8 @@
             <label class="check"><input id="contextGloss" type="checkbox" checked /><span>结合文章选释义</span></label>
             <p id="contextNote" class="hint" data-i18n-skip aria-live="polite"></p>
             <button type="button" class="button" id="contextDownload" data-i18n-skip hidden></button>
+            <p id="speechNote" class="hint" data-i18n-skip aria-live="polite"></p>
+            <button type="button" class="button" id="speechDownload" data-i18n-skip hidden></button>
           </section>
 
           <section class="setting-group">
@@ -274,11 +276,8 @@
       </div>
     </section>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="/i18n.js" defer></script>
-    <script src="/history.js" defer></script>
-    <script src="/editor-tools.js" defer></script>
-    <script src="/pagination.js" defer></script>
-    <script src="/tour.js" defer></script>
-    <script src="/app.js" defer></script>
+    <script src="/legacy.js" defer></script>
+    <script src="/migration.js" defer></script>
+    <script src="/store.js" defer></script>
   </body>
 </html>

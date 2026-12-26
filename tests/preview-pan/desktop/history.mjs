@@ -39,7 +39,7 @@ const rows = a => a.js(`$$("#historyList .history-item").map(r=>({name:r.querySe
 const tool = (a, name, label) => a.js(`{const r=$$("#historyList .history-item").find(r=>r.querySelector("strong")?.textContent===${JSON.stringify(name)});[...r.querySelectorAll(".button")].find(b=>b.textContent.includes(${JSON.stringify(label)})).click()}true`);
 const headings = a => a.js('$$("#historyList h4").map(h=>h.textContent)');
 const now = a => a.js('[$("#title").value,$("#article").value]');
-const stored = a => a.js("JSON.stringify(localStorage)");
+const stored = a => a.js("JSON.stringify(readerStore)");
 const shot = (a, name) => a.ui("shot", { Path: path.join(dir, name + ".png") });
 
 try {
@@ -49,7 +49,7 @@ try {
   await a.js('$("#demoBtn").click();true');
   await a.until('state.previewState==="ready"', "示例预览");
   await shot(a, "main");
-  check("没有改动的示例不进入历史", await a.js('(()=>{state.editorTools.captureHistory();return !localStorage["cijing-editor-history-v2"]})()'));
+  check("没有改动的示例不进入历史", await a.js('(()=>{state.editorTools.captureHistory();return !readerStore.getItem("cijing-editor-history-v2")})()'));
   await press(a, "导出");
   check("导出菜单有 PDF、Word 和打印", await a.js('$("#exportMenu").open&&$$("#exportMenu strong").map(x=>x.textContent).join()==="导出 PDF,导出 Word,打印"'));
   await shot(a, "export-menu");
@@ -91,14 +91,14 @@ try {
   check("删除后立即从电脑上移除", !(await stored(a)).includes("flippers") && !(await stored(a)).includes("海龟课文"));
   await a.js('$("#historyNotice button").click();true');
   check("可以撤销删除，名称也还在", (await rows(a)).some(r => r.name === "海龟课文") && (await stored(a)).includes("flippers"), await rows(a));
-  await a.js('localStorage["cijing-editor-history-v2-before-annotation-removal"]="OLD-BACKUP";$("#historyClear").click();true');
+  await a.js('readerStore.setItem("cijing-editor-history-v2-before-annotation-removal","OLD-BACKUP");$("#historyClear").click();true');
   check("清空前先确认", (await a.js('$("#historyClear").textContent')).startsWith("确定删除 2 篇") && (await rows(a)).length === 3, await a.js('$("#historyClear").textContent'));
   await a.js('$("#historyClear").click();true'); list = await rows(a);
   check("清空后只剩正在编辑的文章，旧备份也删除", list.length === 1 && list[0].now && !(await stored(a)).includes("flippers") && !(await stored(a)).includes("OLD-BACKUP"), list);
   await shot(a, "cleared");
 
   // 每条规则单独用空的历史检查，按时间先后保存，看留下了什么。
-  const saves = (...steps) => a.js(`(()=>{localStorage.removeItem("cijing-editor-history-v2");let t=Date.now()-36e5,ids=[];for(const [doc,article,reason="自动版本",title=""] of ${JSON.stringify(steps)})ids.push(YujieHistory.capture(reason,{article,fields:{title},doc,updatedAt:t+=1000}));return {ids,list:JSON.parse(localStorage["cijing-editor-history-v2"]).map(e=>({doc:e.doc,text:e.draft.article,reason:e.reason}))}})()`);
+  const saves = (...steps) => a.js(`(()=>{readerStore.removeItem("cijing-editor-history-v2");let t=Date.now()-36e5,ids=[];for(const [doc,article,reason="自动版本",title=""] of ${JSON.stringify(steps)})ids.push(YujieHistory.capture(reason,{article,fields:{title},doc,updatedAt:t+=1000}));return {ids,list:JSON.parse(readerStore.getItem("cijing-editor-history-v2")).map(e=>({doc:e.doc,text:e.draft.article,reason:e.reason}))}})()`);
   await a.js('$("#historyDialog").close();true');
   let s = await saves(["d", "The cat sleeps on my bed."], ["d", "Our train leaves at nine tomorrow."]);
   check("五分钟内连续保存两篇无关短文，两篇都在，并分成两行", s.list.length === 2 && s.list[0].doc !== s.list[1].doc, s);
@@ -116,7 +116,7 @@ try {
   check("正在编辑的文章不会因为内容相同并入另一篇", s.ids[3] !== "a" && s.list.filter(e => e.doc === "a").length === 2, s);
   s = await saves(["a", "The cat sleeps on my bed."], ["b", "The cat sleeps on my bed."]);
   check("重新粘贴同一篇文章时不会多出一行", s.list.length === 1 && s.ids[1] === "a", s);
-  await a.js('localStorage.removeItem("cijing-editor-history-v2");$("#title").value="";$("#article").value="";state.editorTools.newArticle();true');
+  await a.js('readerStore.removeItem("cijing-editor-history-v2");$("#title").value="";$("#article").value="";state.editorTools.newArticle();true');
   // 用真实的键盘输入，因为网页脚本改文字不会触发 beforeinput。不经过剪贴板，以免改动用户复制的内容。
   const command = name => a.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "F20", commands: [name] });
   await a.js('$("#article").focus();window.__types=[];$("#article").addEventListener("beforeinput",e=>window.__types.push(e.inputType));true');
@@ -125,16 +125,16 @@ try {
   }
   await command("selectAll"); await command("deleteBackward"); await a.js("state.editorTools.saveNow();true");
   check("测试确实触发了真实输入", (await a.js('$("#article").value')) === "" && (await a.js("window.__types.length")) >= 3, await a.js("window.__types"));
-  s = await a.js('JSON.parse(localStorage["cijing-editor-history-v2"]||"[]").map(e=>e.draft.article)');
+  s = await a.js('JSON.parse(readerStore.getItem("cijing-editor-history-v2")||"[]").map(e=>e.draft.article)');
   check("很短的文章被全选替换或删除时，原文都在历史中", s.includes("My dog runs fast.") && s.includes("We visited London."), s);
 
   // 旧版历史没有文章编号，同名的归为一篇，一条都不能少。再加 40 篇新文章检查上限。
-  await a.js(`{$("#historyDialog").close();const old=Array.from({length:8},(_,i)=>({id:"o"+i,timestamp:Date.now()-864e5*(i+3),reason:"自动版本",draft:{article:"Legacy text "+i,fields:{title:"Old"}}}));localStorage["cijing-editor-history-v2"]=JSON.stringify(old);YujieHistory.capture("自动版本",{article:"Fresh",fields:{title:"New"},doc:"n",updatedAt:Date.now()})}true`);
+  await a.js(`{$("#historyDialog").close();const old=Array.from({length:8},(_,i)=>({id:"o"+i,timestamp:Date.now()-864e5*(i+3),reason:"自动版本",draft:{article:"Legacy text "+i,fields:{title:"Old"}}}));readerStore.setItem("cijing-editor-history-v2",JSON.stringify(old));YujieHistory.capture("自动版本",{article:"Fresh",fields:{title:"New"},doc:"n",updatedAt:Date.now()})}true`);
   await press(a, "历史"); list = await rows(a);
   check("旧版历史全部保留并归为一篇", list.find(r => r.name === "Old")?.tools[0] === "8 个版本" && (await headings(a)).includes("更早"), { list, headings: await headings(a) });
-  const limit = await a.js(`(()=>{$("#historyDialog").close();for(let i=0;i<40;i++)for(let v=0;v<7;v++)YujieHistory.capture("清空前",{article:"Text "+i+" v"+v,fields:{title:"T"+i},doc:"d"+i,updatedAt:Date.now()});const h=JSON.parse(localStorage["cijing-editor-history-v2"]),n={};h.forEach(e=>n[e.doc]=(n[e.doc]||0)+1);const small=[Object.keys(n).length,Math.max(...Object.values(n))];for(let i=0;i<9;i++)YujieHistory.capture("清空前",{article:i+"x".repeat(400000),fields:{title:"Big"+i},doc:"b"+i,updatedAt:Date.now()});return [...small,localStorage["cijing-editor-history-v2"].length]})()`);
+  const limit = await a.js(`(()=>{$("#historyDialog").close();for(let i=0;i<40;i++)for(let v=0;v<7;v++)YujieHistory.capture("清空前",{article:"Text "+i+" v"+v,fields:{title:"T"+i},doc:"d"+i,updatedAt:Date.now()});const h=JSON.parse(readerStore.getItem("cijing-editor-history-v2")),n={};h.forEach(e=>n[e.doc]=(n[e.doc]||0)+1);const small=[Object.keys(n).length,Math.max(...Object.values(n))];for(let i=0;i<9;i++)YujieHistory.capture("清空前",{article:i+"x".repeat(400000),fields:{title:"Big"+i},doc:"b"+i,updatedAt:Date.now()});return [...small,readerStore.getItem("cijing-editor-history-v2").length]})()`);
   check("最多 30 篇，每篇 5 个版本，长文章不会占满存储空间", limit[0] === 30 && limit[1] === 5 && limit[2] < 2_600_000, limit);
-  await a.js('localStorage.removeItem("cijing-editor-history-v2");$("#title").value="";$("#article").value="";state.editorTools.newArticle();true');
+  await a.js('readerStore.removeItem("cijing-editor-history-v2");$("#title").value="";$("#article").value="";state.editorTools.newArticle();true');
 
   if (ai) {
     await a.js(`for(const [i,[id,article]] of ${JSON.stringify(ARTICLES)}.entries())YujieHistory.capture("清空前",{article,fields:{title:""},doc:id,updatedAt:Date.now()-i*36e5});true`);
@@ -184,9 +184,29 @@ try {
     for (let n = 0; n < 200 && lines().filter(about).length < 2; n++) await sleep(100);
     const before = lines().filter(about).length;
     // 不经过新的预览请求，直接删除，这样队列里还有这篇文章的词。
-    const busy = await a.js(`fetch("/api/article-info/forget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:${JSON.stringify(story)},keep:""})}).then(()=>fetch("/api/context")).then(r=>r.json())`);
+    await a.js('readerStore.setItem("cijing-editor-history-v2","[]");true');
+    const busy = await a.js(`fetch("/api/article-info/forget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keep:""})}).then(()=>fetch("/api/context")).then(r=>r.json())`);
     await sleep(100); const after = lines().filter(about).length;
     check("模型正在处理时删除，排队的词和已存的句子都清掉", before >= 2 && busy.remaining === 0 && after === 0, { before, busy, after });
+
+    // 写过又改掉、没有存成版本的句子，删除文章时也要清掉。其他文章和正在编辑的文章不用重新翻译。
+    const wait = async (what, test) => { for (let n = 0; n < 300; n++) { if (test()) return; await sleep(100); } throw Error("没有等到 " + what); };
+    const idle = () => a.until('contextStatus?.state==="ready"&&contextStatus.remaining===0&&state.previewState==="ready"', "释义完成");
+    const has = words => lines().filter(line => line.includes(words)).length;
+    const fresh = () => a.js('state.editorTools.newArticle();true');
+    const write = async (title, body, words) => { await type(a, title, body); await wait(words, () => has(words)); await idle(); };
+    await fresh(); await write("Harbour Life", "“Fishermen repair their torn nets,” she said.  Dr. Brown visits the crowded harbour at 5.30 p.m. every week.\n[[分页]]\nWooden boats drift slowly towards the lighthouse.", "Wooden boats");
+    await a.js('state.editorTools.captureHistory("清空前");true');
+    await fresh(); await write("", "Miners discovered a hidden cavern beneath the mountain.", "hidden cavern");
+    await write("", "Miners discovered a rusty lantern beneath the mountain.", "rusty lantern");
+    await a.js('readerStore.setItem("cijing-editor-history-v2",JSON.stringify(JSON.parse(readerStore.getItem("cijing-editor-history-v2")).filter(e=>!e.draft.article.includes("cavern"))));state.editorTools.captureHistory("清空前");true');
+    await fresh(); await write("", "Gardeners trim the thorny bushes before sunrise.", "thorny bushes");
+    const kept = () => lines().filter(line => /nets|harbour|Harbour|Wooden|thorny/.test(line)).sort().join("\n"), old = kept(), unsaved = has("hidden cavern");
+    await press(a, "历史");
+    await a.js('[...$$("#historyList .history-item").find(r=>r.textContent.includes("Miners")||r.textContent.includes("lantern")||YujieHistory.articles().find(x=>x.doc===r.dataset.doc)?.entry.draft.article.includes("lantern")).querySelectorAll(".history-tools .button")].at(-1).click();true');
+    await wait("清理", () => !has("rusty lantern"));
+    check("删除文章时，没有存成版本的旧句子也清掉", unsaved > 0 && !has("hidden cavern"), { unsaved, left: has("hidden cavern") });
+    check("其他文章和正在编辑的文章的释义一条不少", old.split("\n").length >= 6 && kept() === old, { old, now: kept() });
   }
   await a.js('$("#historyDialog").open&&$("#historyDialog").close();true');
   await press(a, "English"); await press(a, "Dark"); await press(a, "History"); await shot(a, "dark-english");

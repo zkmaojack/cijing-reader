@@ -242,6 +242,87 @@
     return result;
   }
 
+  // Speech made on this computer, for words that have no recording.
+  async function speechStatus(word, action = "check", warm = false) {
+    try {
+      const response = await fetch("/api/speech/" + action, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ word, warm }),
+      });
+      if (response.ok) return await response.json();
+    } catch { /* Recordings still work. */ }
+    return { state: "failed", uk: false, us: false };
+  }
+
+  async function playSpeech(word, accent, play) {
+    stopRecording();
+    const id = playbackId;
+    const label = play.textContent;
+    const reset = () => { play.textContent = label; };
+    play.textContent = bilingual("生成中…", "Preparing…");
+    try {
+      const response = await fetch("/api/speech", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ word, accent }),
+      });
+      if (!response.ok) throw new Error((await response.json()).error);
+      const url = URL.createObjectURL(await response.blob());
+      if (id !== playbackId) {
+        URL.revokeObjectURL(url);
+        return reset();
+      }
+      const audio = playing = new Audio(url);
+      audio.onended = audio.onpause = () => { URL.revokeObjectURL(url); reset(); };
+      await audio.play();
+      play.textContent = bilingual("播放中…", "Playing…");
+    } catch (error) {
+      reset();
+      if (id === playbackId) window.showToast?.(bilingual(error.message || "合成语音播放失败", "The AI voice did not play. Close some programs and try again."));
+    }
+  }
+
+  // Shows the buttons for words without a recording, and offers the download once.
+  function showSpeech(word, request, status, rows, box) {
+    if (request !== dictionaryRequest) return;
+    box.replaceChildren();
+    const usable = rows.filter(({ accent }) => status[accent]);
+    if (!usable.length) return;
+    if (status.state === "ready") {
+      for (const { accent, play } of usable) {
+        play.disabled = false;
+        play.textContent = bilingual("▶ 合成语音", "▶ AI voice");
+        play.onclick = () => playSpeech(word, accent, play);
+      }
+      box.textContent = bilingual("没有真人录音时，由本机 AI 合成语音。", "Without a recording, an AI voice on this computer speaks the word.");
+      return;
+    }
+    const note = document.createElement("small");
+    box.append(note);
+    if (status.state === "downloading") {
+      note.textContent = status.percent >= 100
+        ? bilingual("正在校验语音文件…", "Checking the voice files…")
+        : bilingual(`正在下载 AI 语音 ${status.percent}%`, `Downloading the AI voice: ${status.percent}%`);
+      setTimeout(async () => {
+        if (request !== dictionaryRequest || $("#dictionaryPopover").hidden) return;
+        showSpeech(word, request, await speechStatus(word, "check", true), rows, box);
+      }, 800);
+      return;
+    }
+    note.textContent = status.error || bilingual("没有录音的单词可以用 AI 语音朗读，在本机运行。", "An AI voice on this computer can speak words without a recording.");
+    const download = document.createElement("button");
+    download.type = "button";
+    download.className = "button small";
+    download.textContent = bilingual("下载 AI 语音（约 122 MB）", "Download AI voice (about 122 MB)");
+    download.onclick = async () => {
+      download.disabled = true;
+      showSpeech(word, request, await speechStatus(word, "download"), rows, box);
+      window.watchSpeech?.();
+    };
+    box.append(download);
+  }
+
   let onlineLookup;
   async function showPronunciations(word, request) {
     stopRecording();
@@ -256,6 +337,7 @@
     clearTimeout(timer);
     if (request !== dictionaryRequest) return;
     root.replaceChildren();
+    const silent = [];
     for (const accent of ["uk", "us"]) {
       const item = result[accent];
       const row = document.createElement("div");
@@ -269,7 +351,8 @@
       play.className = "button small";
       play.disabled = !item.audio;
       play.textContent = item.audio ? bilingual("▶ 播放", "▶ Play") : bilingual("暂无录音", "No audio");
-      play.addEventListener("click", async () => {
+      if (!item.audio) silent.push({ accent, play });
+      else play.addEventListener("click", async () => {
         stopRecording();
         const id = playbackId;
         play.textContent = bilingual("加载中…", "Loading…");
@@ -305,6 +388,12 @@
     note.textContent = Object.values(result).some(item => item.audio || item.text)
       ? "DictionaryAPI.dev · Wiktionary / FreeDictionaryAPI.com"
       : bilingual("在线发音暂不可用，请检查网络或换一个单词。", "No online pronunciation. Check your connection or try another word.");
+    if (silent.length) {
+      const box = document.createElement("div");
+      box.className = "speech-note";
+      root.append(box);
+      speechStatus(word, "check", true).then(status => showSpeech(word, request, status, silent, box));
+    }
     root.append(note);
   }
 
@@ -556,37 +645,13 @@
     editorState.lastHistoryAt = Date.now();
   }
 
-  // localStorage can reach its own quota while IndexedDB still has space.
-  // Keep one emergency snapshot. A failed primary save still blocks the tour.
-  let recoveryDb;
   let recoveryDraft;
-
-  function recoveryTransaction(mode, action) {
-    return new Promise((resolve, reject) => {
-      const tx = recoveryDb.transaction("draft", mode, { durability: "strict" });
-      const request = action(tx.objectStore("draft"));
-      tx.oncomplete = () => resolve(request.result);
-      tx.onabort = () => reject(tx.error);
-    });
-  }
-
-  async function readRecovery() {
-    recoveryDb = await new Promise((resolve, reject) => {
-      const request = indexedDB.open("yujie-draft-recovery", 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("draft");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    recoveryDraft = await recoveryTransaction("readonly", store => store.get("latest"));
-    return recoveryDraft;
-  }
 
   async function discardRecovery() {
     clearTimeout(editorState.draftTimer);
     editorState.paused = true;
     recoveryDraft = null;
-    // A readwrite transaction on the same store queues behind any pending save.
-    if (recoveryDb) await recoveryTransaction("readwrite", store => store.delete("latest"));
+    await readerStore.recovery("discard");
   }
 
   function saveDraft() {
@@ -594,10 +659,10 @@
     if (editorState.paused) return true;
     const draft = collectDraft();
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      readerStore.setItem(DRAFT_KEY, JSON.stringify(draft));
       if (recoveryDraft) {
         recoveryDraft = null;
-        recoveryTransaction("readwrite", store => store.delete("latest"))
+        readerStore.recovery("discard")
           .catch(error => console.warn("Recovery cleanup failed", error));
       }
       const status = $("#draftStatus");
@@ -617,20 +682,18 @@
     } catch {
       $("#draftStatus").className = "";
       $("#draftStatus").textContent = t("editor.saveFailed", "草稿保存失败");
-      if (recoveryDb) {
-        recoveryDraft = draft;
-        recoveryTransaction("readwrite", store => store.put(draft, "latest"))
-          .then(() => {
-            if (recoveryDraft === draft && !$("#draftStatus").className) {
-              $("#draftStatus").textContent = bilingual("草稿保存失败，已创建应急副本", "Draft save failed. Recovery copy saved.");
-            }
-          })
-          .catch(error => {
-            console.warn("Recovery save failed", error);
-            if (recoveryDraft !== draft) return;
-            editorState.options.showToast?.(bilingual("应急副本保存失败，请复制文章后再关闭", "Recovery failed. Copy your article before closing."));
-          });
-      }
+      recoveryDraft = draft;
+      readerStore.recovery("backup", draft)
+        .then(() => {
+          if (recoveryDraft === draft && !$("#draftStatus").className) {
+            $("#draftStatus").textContent = bilingual("草稿保存失败，已创建应急副本", "Draft save failed. Recovery copy saved.");
+          }
+        })
+        .catch(error => {
+          console.warn("Recovery save failed", error);
+          if (recoveryDraft !== draft) return;
+          editorState.options.showToast?.(bilingual("应急副本保存失败，请复制文章后再关闭", "Recovery failed. Copy your article before closing."));
+        });
       return false;
     }
   }
@@ -670,12 +733,12 @@
   // earlier versions, because saving a draft no longer writes those fields.
   function backupManualAnnotations() {
     for (const key of [DRAFT_KEY, HISTORY_KEY]) {
-      const raw = localStorage.getItem(key);
+      const raw = readerStore.getItem(key);
       const backup = key + "-before-annotation-removal";
-      if (!raw || localStorage.getItem(backup) !== null) continue;
+      if (!raw || readerStore.getItem(backup) !== null) continue;
       if (!/"annotations":\[\{|"customWords":"[^"]/.test(raw)) continue;
       try {
-        localStorage.setItem(backup, raw);
+        readerStore.setItem(backup, raw);
       } catch (error) {
         console.warn("Could not back up earlier annotations", error.name);
       }
@@ -685,10 +748,10 @@
   // The app opens blank, so that nobody else sees the last article. It moves to the history,
   // and the settings stay.
   async function openBlank() {
-    const recovery = await readRecovery().catch(error => console.warn("Recovery unavailable", error));
+    const recovery = recoveryDraft = await readerStore.recovery("recover");
     let draft;
     try {
-      draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+      draft = JSON.parse(readerStore.getItem(DRAFT_KEY) || "null");
     } catch {
       console.warn("Could not read draft");
     }

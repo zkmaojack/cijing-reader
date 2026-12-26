@@ -23,8 +23,12 @@ export async function launch(exe, cwd, args = [], env = {}) {
   app.cdp = (method, params = {}) => new Promise((ok, no) => { const n = ++id; const t = setTimeout(() => no(Error("超时 " + method)), 25000); wait.set(n, d => { clearTimeout(t); d.error ? no(Error(d.error.message)) : ok(d.result); }); ws.send(JSON.stringify({ id: n, method, params })); });
   app.js = async expression => { const r = await app.cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   app.until = async (expr, what = expr, tries = 100) => { for (let n = 0; n < tries; n++) { if (await app.js(expr)) return true; await sleep(100); } throw Error("等待超时：" + what); };
-  await app.until('typeof state!=="undefined"&&!!(state.draftReady||state.editorTools)', "启动");
-  if (!env.TOUR) await app.js('(async()=>{for(let n=0;n<30&&!localStorage["yujie-tour-done-v1"];n++){$("#tour")?.close();await new Promise(r=>setTimeout(r,100))}})()');
+  if (env.EXPECT_STORAGE_ERROR) {
+    await app.until('/文章库无法读取|Could not open or migrate/.test(document.querySelector("dialog[open]")?.textContent)', "存储错误提示");
+  } else {
+    await app.until('typeof state!=="undefined"&&!!state.draftReady', "启动");
+    if (!env.TOUR) await app.js('(async()=>{for(let n=0;n<30&&!(window.readerStore || localStorage).getItem("yujie-tour-done-v1");n++){$("#tour")?.close();await new Promise(r=>setTimeout(r,100))}})()');
+  }
   app.ui = async (op = "list", opt = {}) => JSON.parse((await promisify(execFile)("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-TargetPid", String(child.pid), "-Op", op,
     ...Object.entries(opt).flatMap(([k, v]) => ["-" + k, String(v)])], { encoding: "utf8", maxBuffer: 1 << 24 })).stdout.trim());
   app.readyMs = Date.now() - t0; app.url = tab.url;

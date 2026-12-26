@@ -13,8 +13,8 @@ const body = "Latest article.\n第二段 🌍 END";
 const title = "标题 201";
 const values = '[$("#article").value, $("#title").value, $("#tour").open]';
 const failWrites = key => `{
-  const write = Storage.prototype.setItem;
-  Storage.prototype.setItem = function(k,v) {
+  const write = readerStore.setItem;
+  readerStore.setItem = function(k,v) {
     if (k === ${JSON.stringify(key)}) throw new DOMException("full","QuotaExceededError");
     return write.call(this,k,v);
   };
@@ -47,30 +47,30 @@ try {
   assert.equal(a.url, origin);
   await a.until("state.draftReady");
   assert.deepEqual(await a.js(values), ["", "", false]);
-  assert.equal(await a.js('JSON.stringify(localStorage).includes("777-300ER")'), false);
+  assert.equal(await a.js('JSON.stringify(readerStore).includes("777-300ER")'), false);
   await a.js('$("[data-editor-action=history]").click(); $("#historyList .button").click(); true');
   assert.deepEqual(await a.js(values), [body, title, false]);
   console.log("PASS blocked tour, forced exit, restored latest title and body from History");
 
   // Simulate the first launch after upgrading with an unarchived article.
   await a.js(`
-    localStorage.removeItem("yujie-tour-done-v1");
+    readerStore.removeItem("yujie-tour-done-v1");
     state.editorTools.saveNow();
-    localStorage.removeItem("cijing-editor-history-v2"); true`);
+    readerStore.removeItem("cijing-editor-history-v2"); true`);
   await a.cdp("Page.enable");
   await a.cdp("Page.addScriptToEvaluateOnNewDocument", {
-    source: failWrites("cijing-editor-history-v2"),
+    source: "window.addEventListener('reader-storage-ready',()=>{" + failWrites("cijing-editor-history-v2") + "});",
   });
   await a.js('location.reload(); true');
   await sleep(500);
   await a.until('state.draftReady && /历史保存失败|History save failed/.test($("#draftStatus").textContent)');
   assert.deepEqual(await a.js(values), [body, title, false]);
-  assert.equal(await a.js('localStorage.getItem("yujie-tour-done-v1")'), null);
+  assert.equal(await a.js('readerStore.getItem("yujie-tour-done-v1")'), null);
   console.log("PASS history write failure retains article and suppresses first-run tour");
 
   // Discard only the unsaved changes, keeping the previously saved article.
   await a.js(`
-    localStorage.setItem("yujie-tour-done-v1", "1");
+    readerStore.setItem("yujie-tour-done-v1", "1");
     ${failWrites("cijing-editor-draft-v2")}
     $("#article").value = "DISCARD-ME";
     $("#article").dispatchEvent(new Event("input", {bubbles:true})); true`);
@@ -83,7 +83,7 @@ try {
   assert.equal(a.url, origin);
   await a.until("state.draftReady");
   assert.deepEqual(await a.js(values), ["", "", false]);
-  assert.equal(await a.js('JSON.stringify(localStorage).includes("DISCARD-ME")'), false);
+  assert.equal(await a.js('JSON.stringify(readerStore).includes("DISCARD-ME")'), false);
   await a.js('$("[data-editor-action=history]").click(); $("#historyList .button").click(); true');
   assert.deepEqual(await a.js(values), [body, title, false]);
   console.log("PASS discard removes recovery copy and keeps previous saved article on restart");
