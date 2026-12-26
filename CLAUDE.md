@@ -2,9 +2,11 @@
 
 本文件供 Codex 与 Claude Opus 5.6 异步协作。开始工作前先看用户最新要求、git status、git diff 和 README.md，保留已有未提交改动。文档列的是目标和验收依据，实际完成情况以源码和测试为准。
 
-## 2.0.2 统一存储（Claude 已独立复测，等待用户同意发布）
+## 当前版本 2.0.2（用户已同意合并和发布，2026-12-26）
 
-版本号已改为 2.0.2，安装包由 tools/build-installer.ps1 生成。README 的下载链接已指向 v2.0.2，必须与 Release 同时上线，不要提前合并到 main。发布后从真实的 Release 验证 2.0.1 的更新按钮。
+PR 4 已合并，Release v2.0.2 已公开。已在隔离副本中用 2.0.1 的“检查更新”从真实的 GitHub 更新成功，文章保留。README 的下载链接要与 Release 同时上线，下次发布先建草稿 Release，合并后再公开。
+
+旧的测试产物已清理。保留 target/store-201.exe（迁移测试用的 2.0.1）、target/local-ai/ai 和 target/claude-ui/ai-speech（测试用的模型）。
 
 Codex 在 f79c220 后的修复
 
@@ -40,7 +42,7 @@ Codex 本地验证记录（2026-12-25）
 - node tests/tour-recovery.mjs 5/5。tests/preview-pan/desktop 下用 node 串行运行 history.mjs --ai 40/40、run.mjs 54/54、tour.mjs 13/13、speech.mjs 22/22、context.mjs 13/13。node tests/preview-pan/run.mjs --label storage-final 边界 120/120、交互 186/186。node tests/preview-pan/ui-audit.mjs 共 1392 个状态，未发现问题。node tests/gloss/run.mjs 完成词典基线评估，非模型模式不保证每个词的释义都准确。
 - 未重跑安装、覆盖更新、模型下载及 Defender 扫描。未验证物理断电、真实磁盘写满、真实等待 30 天和 --legacy-host。当前不发布，不修改用户使用中的 2.0.1/ 或官网。
 
-## 当前版本 2.0.1（用户已同意合并和发布，2026-12-25）
+## 2.0.1（已发布，2026-12-25）
 
 保存修复（36e1920、cd0094e）由 Codex 完成，Claude 已独立复测通过。更新按钮、历史页面和顶栏整合由 Claude 完成，都在 2.0.1 中。
 
@@ -51,14 +53,9 @@ Codex 复核发现的两处风险由 Claude 修复：
 - history.js 的 capture：自动版本只有在旧内容几乎都还在时才合并（contains），无关短文另起一行（unrelated）。版本超过 5 个时先去掉自动版本，留下“替换前”。相同内容再次保存为“替换前”时会改掉原来的自动标记。只有尚未保存过的新文章与某一行的最新版本完全相同，才并入那一行。编辑框中选中八成以上正文后粘贴、输入或删除，都会先存一个版本。
 - 2.0.2 的 forget_except 在清理前先于锁外比对。history.js 删除提交成功后只传当前编辑中的标题和正文，Rust 从 SQLite 读取其余所有历史版本，再合并保留内容。读取失败时不清理释义。
 
-接下来（2.0.2）。官网由用户自己更新，不要改 website/ 和 zkmaojack.github.io：
+2.0.2 的各项已完成，目前没有待办任务。官网由用户自己更新，不要改 website/ 和 zkmaojack.github.io。用户的软件装在仓库中的 2.0.1/ 文件夹，不要删除、提交或当作测试目录。
 
-1. 统一存储已由 Codex 接入，见开头的交接说明。
-2. 清理没有存成历史版本的释义缓存句子。Claude 已在本地完成，请 Codex 复核，见下面 forget_except。
-3. 发布 2.0.2 时，从真实的 GitHub Release 验证一次 2.0.1 的更新按钮。
-4. 用户的软件装在仓库中的 2.0.1/ 文件夹，不要删除、提交或当作测试目录。
-
-用户已选定本机 AI 语音（2026-12-25），由 Claude 接入，尚未发布：
+用户已选定本机 AI 语音（2026-12-25），由 Claude 接入，已在 2.0.2 发布：
 
 - 真人录音优先，没有录音时才合成，按钮写明“合成语音”。英式用 bf_emma，美式用 af_heart，不得互相代替。拿不准读音的词不播放。
 - src/speech.rs：读音先查 assets/data/speech.tsv，再按词尾规则推出，美式还可用 CMUdict。模型在另一个进程中运行（同一个 exe 加 --speech-worker），通过 ONNX Runtime 的 C 接口调用，空闲 90 秒退出。声音只留在内存，不写磁盘。不使用 espeak-ng（GPL）。
