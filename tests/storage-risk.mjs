@@ -65,6 +65,20 @@ const cases = {
     const left = fs.readdirSync(path.join(dir, "data"), { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => path.join(f.parentPath, f.name)).filter(f => { const bytes = fs.readFileSync(f); return ["utf8", "utf16le"].some(code => bytes.includes(Buffer.from("PRIVATE-MARKER", code))); });
     check("清空并重启后，磁盘文件中搜不到原文", !left.length, left.map(f => path.relative(dir, f)));
   },
+  async many() {
+    const dir = folder("many"), batch = from => Array.from({ length: 20 }, (_, i) => entry(["amber", "birch", "cedar", "delta"].map(w => w + (from + i)).join(" "), from + i));
+    await seed(dir, batch(0)); const other = http.createServer((q, r) => r.writeHead(404).end()); await new Promise((ok, no) => other.once("error", no).listen(8765, "127.0.0.1", ok)); await seed(dir, batch(20));
+    other.closeAllConnections(); await new Promise(done => other.close(done));
+    const a = await launch(path.join(dir, "new.exe"), dir); await a.js('$("#article").value="A brand new article about lighthouse keepers.";state.editorTools.saveNow()'); await stop(a);
+    const found = await reopen(dir); check("合并出 40 篇后再写一篇，旧文章没有被静默删掉", found.length === 41, found.length);
+  },
+  async copies() {
+    const dir = folder("copies"); let a = await launch(path.join(dir, "new.exe"), dir); await a.js('$("#article").value="Healthy article.";state.editorTools.saveNow()'); await stop(a);
+    fs.writeFileSync(path.join(dir, "data/storage/recovery.json"), '{"article":"PRIVATE-MARKER text');
+    a = await launch(path.join(dir, "new.exe"), dir); await a.js('document.querySelectorAll("dialog[open]").forEach(d=>d.close());$("[data-editor-action=history]").click();$("#historyClear").click();$("#historyClear").click();true'); await sleep(800); await stop(a);
+    a = await launch(path.join(dir, "new.exe"), dir); await sleep(800); await stop(a);
+    const left = fs.readdirSync(path.join(dir, "data/storage")).filter(f => fs.readFileSync(path.join(dir, "data/storage", f)).includes("PRIVATE-MARKER")); check("清空并重启后，损坏的应急副本也已删除", !left.length, left);
+  },
 };
 for (const [name, test] of Object.entries(cases)) if (!args.length || args.includes(name)) try { await test(); } catch (error) { check(`${name} 中断：${error.message}`, false); for (const c of children) c.kill(); await sleep(800); }
 console.log(`存储异常情况 ${results.filter(Boolean).length}/${results.length}`); process.exit(results.every(Boolean) ? 0 : 1);
